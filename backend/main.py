@@ -15,7 +15,6 @@ _BACKEND_DIR = Path(__file__).resolve().parent
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -45,7 +44,14 @@ from tools import (
 )
 from triage_engine import icmr_deterministic_triage_tool
 
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+if _ENV_FILE.exists():
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(_ENV_FILE)
+    except ImportError:
+        pass
 
 LOCALIZED_REFERRAL_GUIDANCE: dict[str, dict[str, str]] = {
     "HIGH": {
