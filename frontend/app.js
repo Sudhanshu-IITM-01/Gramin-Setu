@@ -6,8 +6,6 @@ const API_BASE =
 const I18N = {
   en: {
     appTitle: "Gramin-Setu | Rural AI Health Bridge",
-    appSubtitle:
-      "Deterministic ICMR Triage · Offline SMS EHR · Zero-Typing ASHA & IVR Bridge",
     offlineToggleLabel: "Offline Mode",
     syncBtn: "Sync Queue",
     consentHeading: "1. Verbal Consent & Tokenized Identity",
@@ -23,7 +21,6 @@ const I18N = {
   },
   hi: {
     appTitle: "ग्रामीण-सेतु | Gramin-Setu",
-    appSubtitle: "ICMR नियम-आधारित जांच · ऑफलाइन SMS EHR · आशा एवं IVR सेतु",
     offlineToggleLabel: "ऑफलाइन मोड",
     syncBtn: "कतार सिंक",
     consentHeading: "1. मौखिक सहमति और टोकन पहचान",
@@ -39,7 +36,6 @@ const I18N = {
   },
   te: {
     appTitle: "గ్రామీణ-సేతు | Gramin-Setu",
-    appSubtitle: "ICMR నిర్ధారణ · ఆఫ్‌లైన్ SMS EHR · ఆశా & IVR సేతు",
     offlineToggleLabel: "ఆఫ్‌లైన్ మోడ్",
     syncBtn: "క్యూ సింక్",
     consentHeading: "1. మౌఖిక సమ్మతి & టోకెన్ గుర్తింపు",
@@ -55,7 +51,6 @@ const I18N = {
   },
   or: {
     appTitle: "ଗ୍ରାମୀଣ-ସେତୁ | Gramin-Setu",
-    appSubtitle: "ICMR ନିର୍ଣ୍ଣୟ · ଅଫଲାଇନ୍ SMS EHR · ଆଶା ଓ IVR ସେତୁ",
     offlineToggleLabel: "ଅଫଲାଇନ୍ ମୋଡ୍",
     syncBtn: "ସିଙ୍କ୍ କରନ୍ତୁ",
     consentHeading: "1. ମୌଖିକ ସମ୍ମତି ଓ ଟୋକେନ୍ ପରିଚୟ",
