@@ -1,0 +1,9 @@
+{
+  "name": "Gramin-Setu — Rural AI Health Bridge",
+  "short_name": "Gramin-Setu",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "description": "Offline-first ASHA voice/OCR triage, Vani-Swasthya IVR, and PHC Doctor Handover PWA."
+}

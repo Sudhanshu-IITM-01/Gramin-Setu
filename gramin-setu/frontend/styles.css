@@ -1,0 +1,86 @@
+/* Gramin-Setu rural-first PWA accessibility & feature-phone styling */
+
+:root {
+  --brand-emerald: #047857;
+  --brand-amber: #d97706;
+  --brand-crimson: #dc2626;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.tap-target {
+  min-height: 48px;
+}
+
+.risk-badge-LOW {
+  background-color: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.risk-badge-MODERATE {
+  background-color: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.risk-badge-HIGH {
+  background-color: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+
+/* Feature-phone simulator shell for Vani-Swasthya */
+.phone-chassis {
+  background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%);
+  border: 4px solid #334155;
+  border-radius: 2rem;
+  box-shadow: 0 20px 35px -10px rgba(15, 23, 42, 0.45);
+}
+
+.phone-lcd {
+  background: #d9f99d;
+  color: #1a2e05;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  border: 3px solid #3f6212;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.dtmf-key {
+  background: #334155;
+  color: #f8fafc;
+  border: 1px solid #475569;
+  border-radius: 0.75rem;
+  transition: transform 0.08s ease, background-color 0.12s ease;
+}
+
+.dtmf-key:hover {
+  background: #475569;
+}
+
+.dtmf-key:active {
+  transform: scale(0.95);
+  background: #0ea5e9;
+}
+
+.tab-btn-active {
+  background-color: #0f766e;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+}
+
+.tab-btn-inactive {
+  background-color: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.icon-symptom-btn.selected {
+  border-color: #0f766e;
+  background-color: #ccfbf1;
+  box-shadow: 0 0 0 2px #0f766e;
+}
