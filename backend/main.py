@@ -18,10 +18,11 @@ if str(_BACKEND_DIR) not in sys.path:
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from models import (
     create_consent_record,
+    find_recent_duplicate_vitals,
     get_active_consent,
     get_connection,
     get_db_path,
@@ -98,19 +99,46 @@ class ExtractRequest(BaseModel):
 
 class TriageRequest(BaseModel):
     consent_token: str
-    hb: float | None = None
-    bp_systolic: int | None = None
-    bp_diastolic: int | None = None
-    temp_c: float | None = None
-    spo2: int | None = None
-    gestational_weeks: int | None = None
+    hb: float | None = Field(default=None, ge=3.0, le=20.0)
+    bp_systolic: int | None = Field(default=None, ge=60, le=250)
+    bp_diastolic: int | None = Field(default=None, ge=40, le=150)
+    temp_c: float | None = Field(default=None, ge=34.0, le=43.0)
+    spo2: int | None = Field(default=None, ge=0, le=100)
+    gestational_weeks: int | None = Field(default=None, ge=1, le=42)
     symptoms: list[str] = Field(default_factory=list)
-    asr_confidence: float = 1.0
+    asr_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     input_mode: str = "voice"
     source_channel: str = "asha_app"
     language: str = "hi"
+    offline_mode: bool = False
     generate_sms: bool = False
     force_high_risk_drill: bool = False
+
+    @field_validator("offline_mode", "generate_sms", "force_high_risk_drill", mode="before")
+    @classmethod
+    def parse_strict_bool(cls, value: Any) -> bool:
+        """Prevent non-empty strings like 'false' from ever evaluating truthy."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            norm = value.strip().lower()
+            if norm in {"false", "0", "no", ""}:
+                return False
+            if norm in {"true", "1", "yes"}:
+                return True
+        if isinstance(value, (int, float)):
+            return bool(value)
+        raise ValueError(f"Invalid boolean value: {value!r}")
+
+    @model_validator(mode="after")
+    def validate_bp_order(self) -> "TriageRequest":
+        if (
+            self.bp_systolic is not None
+            and self.bp_diastolic is not None
+            and self.bp_diastolic >= self.bp_systolic
+        ):
+            raise ValueError("bp_diastolic must be less than bp_systolic.")
+        return self
 
 
 class OfflineSyncItem(BaseModel):
@@ -118,14 +146,14 @@ class OfflineSyncItem(BaseModel):
     verbal_confirmed: bool = True
     short_code: str | None = None
     language: str = "hi"
-    hb: float | None = None
-    bp_systolic: int | None = None
-    bp_diastolic: int | None = None
-    temp_c: float | None = None
-    spo2: int | None = None
-    gestational_weeks: int | None = None
+    hb: float | None = Field(default=None, ge=3.0, le=20.0)
+    bp_systolic: int | None = Field(default=None, ge=60, le=250)
+    bp_diastolic: int | None = Field(default=None, ge=40, le=150)
+    temp_c: float | None = Field(default=None, ge=34.0, le=43.0)
+    spo2: int | None = Field(default=None, ge=0, le=100)
+    gestational_weeks: int | None = Field(default=None, ge=1, le=42)
     symptoms: list[str] = Field(default_factory=list)
-    asr_confidence: float = 1.0
+    asr_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     input_mode: str = "offline_sync"
     recorded_at: str | None = None
 
@@ -144,6 +172,7 @@ class SmsEncodeRequest(BaseModel):
     persist: bool = True
     patient_token: str | None = None
     vitals_id: int | None = None
+    offline_mode: bool = False
 
 
 class EscalationCreateRequest(BaseModel):
@@ -208,6 +237,7 @@ def _process_triage_submission(
     consent: dict[str, Any],
     payload: TriageRequest | OfflineSyncItem,
     source_channel: str,
+    offline_mode: bool = False,
     generate_sms: bool = False,
     force_high_risk_drill: bool = False,
 ) -> dict[str, Any]:
@@ -244,6 +274,51 @@ def _process_triage_submission(
             "HIGH RISK (DRILL): Automation halted. Mandatory PHC Doctor handover triggered."
         )
 
+    lang = payload.language if payload.language in {"en", "hi", "te", "or"} else "en"
+    local_guidance = LOCALIZED_REFERRAL_GUIDANCE[triage_result["risk_level"]][lang]
+
+    # Idempotency guard: ignore identical rapid re-submissions within 5 seconds
+    recent_dup = None
+    if not force_high_risk_drill and source_channel != "seeded_demo":
+        recent_dup = find_recent_duplicate_vitals(
+            patient_token=patient_token,
+            hb=payload.hb,
+            bp_systolic=payload.bp_systolic,
+            bp_diastolic=payload.bp_diastolic,
+            temp_c=payload.temp_c,
+            spo2=payload.spo2,
+            symptoms=triage_result["normalized_symptoms"],
+        )
+
+    if recent_dup:
+        existing_vitals_id = int(recent_dup["id"])
+        with get_connection() as conn:
+            esc_row = conn.execute(
+                "SELECT * FROM escalations WHERE vitals_id = ? ORDER BY id DESC LIMIT 1",
+                (existing_vitals_id,),
+            ).fetchone()
+            sms_row = conn.execute(
+                "SELECT * FROM sms_packets WHERE vitals_id = ? ORDER BY id DESC LIMIT 1",
+                (existing_vitals_id,),
+            ).fetchone()
+        existing_esc = None
+        if esc_row:
+            existing_esc = dict(esc_row)
+            existing_esc["escalation_id"] = existing_esc["id"]
+            existing_esc["fired_rules"] = json.loads(existing_esc.pop("fired_rules_json", "[]"))
+        existing_sms = {"payload": sms_row["payload"], "char_count": sms_row["char_count"], "stored_packet": dict(sms_row)} if sms_row else None
+        return {
+            "patient_token": patient_token,
+            "consent_token": consent_token,
+            "vitals_id": existing_vitals_id,
+            "triage": triage_result,
+            "localized_guidance": local_guidance,
+            "sms_packet": existing_sms,
+            "escalation": existing_esc,
+            "followup_hours": triage_result["followup_hours"],
+            "deduplicated": True,
+        }
+
     vitals_id = insert_vitals_record(
         patient_token=patient_token,
         consent_token=consent_token,
@@ -261,7 +336,17 @@ def _process_triage_submission(
     )
 
     sms_packet = None
-    if generate_sms or triage_result["risk_level"] in {"MODERATE", "HIGH"} or source_channel == "offline_sync":
+    # Risk level is always independent of online/offline state; offline_mode only controls SMS/queue output & label.
+    if offline_mode or generate_sms or source_channel == "offline_sync":
+        if offline_mode:
+            sms_direction = "QUEUED_OFFLINE_SMS"
+        elif source_channel == "offline_sync":
+            sms_direction = "SYNCED_OFFLINE_SMS"
+        elif source_channel == "vani_swasthya_ivr":
+            sms_direction = "QUEUED_IVR_SMS"
+        else:
+            sms_direction = "OUTBOUND_ONLINE_SMS"
+
         sms_packet = sms_fallback_encoder_tool(
             patient_code=patient_token.replace("GS-", ""),
             hb=payload.hb,
@@ -272,6 +357,7 @@ def _process_triage_submission(
             persist=True,
             patient_token=patient_token,
             vitals_id=vitals_id,
+            direction=sms_direction,
         )
 
     escalation = None
@@ -282,9 +368,6 @@ def _process_triage_submission(
             triage_result=triage_result,
             asr_confidence=payload.asr_confidence,
         )
-
-    lang = payload.language if payload.language in {"en", "hi", "te", "or"} else "en"
-    local_guidance = LOCALIZED_REFERRAL_GUIDANCE[triage_result["risk_level"]][lang]
 
     return {
         "patient_token": patient_token,
@@ -422,6 +505,7 @@ def ingest_and_triage(req: TriageRequest) -> dict[str, Any]:
         consent=consent,
         payload=req,
         source_channel=req.source_channel,
+        offline_mode=req.offline_mode,
         generate_sms=req.generate_sms,
         force_high_risk_drill=req.force_high_risk_drill,
     )
@@ -470,7 +554,7 @@ def sync_offline_queue(req: SyncRequest) -> dict[str, Any]:
 
 @app.post("/api/sms/encode")
 def encode_sms_payload(req: SmsEncodeRequest) -> dict[str, Any]:
-    """Generate (and optionally persist) a <160-char offline SMS packet."""
+    """Generate (and optionally persist) a <160-char SMS packet."""
     return sms_fallback_encoder_tool(
         patient_code=req.patient_code,
         hb=req.hb,
@@ -481,6 +565,7 @@ def encode_sms_payload(req: SmsEncodeRequest) -> dict[str, Any]:
         persist=req.persist,
         patient_token=req.patient_token,
         vitals_id=req.vitals_id,
+        direction="QUEUED_OFFLINE_SMS" if req.offline_mode else "OUTBOUND_ONLINE_SMS",
     )
 
 
@@ -577,24 +662,24 @@ def ivr_dtmf_step(req: IvrStepRequest) -> dict[str, Any]:
         },
         {
             "key": "severe_headache_vision",
-            "en": "Do you have severe headache or blurred vision today? Press 1 for Yes, 2 for No.",
-            "hi": "क्या आज आपको तेज सिरदर्द या धुंधला दिखाई दे रहा है? हां के लिए 1, ना के लिए 2 दबाएं।",
-            "te": "ఈ రోజు మీకు తీవ్రమైన తలనొప్పి లేదా మసక చూపు ఉందా? అవును కోసం 1, కాదు కోసం 2 నొక్కండి.",
-            "or": "ଆଜି ଆପଣଙ୍କୁ ତୀବ୍ର ମୁଣ୍ଡବିନ୍ଧା କିମ୍ବା ଝାପସା ଦେଖାଯାଉଛି କି? ହଁ ପାଇଁ 1, ନା ପାଇଁ 2 ଦବାନ୍ତୁ।",
+            "en": "Do you have severe headache or blurred vision today? Press 1 for Yes, 2 for No, 3 if Unsure.",
+            "hi": "क्या आज आपको तेज सिरदर्द या धुंधला दिखाई दे रहा है? हां के लिए 1, ना के लिए 2, अनिश्चित के लिए 3 दबाएं।",
+            "te": "ఈ రోజు మీకు తీవ్రమైన తలనొప్పి లేదా మసక చూపు ఉందా? అవును 1, కాదు 2, సందేహం 3 నొక్కండి.",
+            "or": "ଆଜି ଆପଣଙ୍କୁ ତୀବ୍ର ମୁଣ୍ଡବିନ୍ଧା କିମ୍ବା ଝାପସା ଦେଖାଯାଉଛି କି? ହଁ 1, ନା 2, ଅନିଶ୍ଚିତ 3 ଦବାନ୍ତୁ।",
         },
         {
             "key": "swelling_or_dizziness",
-            "en": "Do you have swelling in feet/face or dizziness? Press 1 for Yes, 2 for No.",
-            "hi": "क्या आपके पैरों या चेहरे में सूजन या चक्कर आ रहे हैं? हां के लिए 1, ना के लिए 2 दबाएं।",
-            "te": "మీ పాదాలు లేదా ముఖంలో వాపు లేదా తలతిరగడం ఉందా? అవును కోసం 1, కాదు కోసం 2 నొక్కండి.",
-            "or": "ଆପଣଙ୍କ ପାଦ କିମ୍ବା ମୁହଁ ଫୁଲିଛି କିମ୍ବା ମୁଣ୍ଡ ବୁଲାଉଛି କି? ହଁ ପାଇଁ 1, ନା ପାଇଁ 2 ଦବାନ୍ତୁ।",
+            "en": "Do you have swelling in feet/face or dizziness? Press 1 for Yes, 2 for No, 3 if Unsure.",
+            "hi": "क्या आपके पैरों या चेहरे में सूजन या चक्कर आ रहे हैं? हां के लिए 1, ना के लिए 2, अनिश्चित के लिए 3 दबाएं।",
+            "te": "మీ పాదాలు లేదా ముఖంలో వాపు లేదా తలతిరగడం ఉందా? అవును 1, కాదు 2, సందేహం 3 నొక్కండి.",
+            "or": "ଆପଣଙ୍କ ପାଦ କିମ୍ବା ମୁହଁ ଫୁଲିଛି କିମ୍ବା ମୁଣ୍ଡ ବୁଲାଉଛି କି? ହଁ 1, ନା 2, ଅନିଶ୍ଚିତ 3 ଦବାନ୍ତୁ।",
         },
         {
             "key": "bleeding_or_fever",
-            "en": "Do you have bleeding or high fever? Press 1 for Yes, 2 for No.",
-            "hi": "क्या आपको रक्तस्राव या तेज बुखार है? हां के लिए 1, ना के लिए 2 दबाएं।",
-            "te": "మీకు రక్తస్రావం లేదా అధిక జ్వరం ఉందా? అవును కోసం 1, కాదు కోసం 2 నొక్కండి.",
-            "or": "ଆପଣଙ୍କୁ ରକ୍ତସ୍ରାବ କିମ୍ବା ଅଧିକ ଜ୍ୱର ଅଛି କି? ହଁ ପାଇଁ 1, ନା ପାଇଁ 2 ଦବାନ୍ତୁ।",
+            "en": "Do you have bleeding or high fever? Press 1 for Yes, 2 for No, 3 if Unsure.",
+            "hi": "क्या आपको रक्तस्राव या तेज बुखार है? हां के लिए 1, ना के लिए 2, अनिश्चित के लिए 3 दबाएं।",
+            "te": "మీకు రక్తస్రావం లేదా అధిక జ్వరం ఉందా? అవును 1, కాదు 2, సందేహం 3 నొక్కండి.",
+            "or": "ଆପଣଙ୍କୁ ରକ୍ତସ୍ରାବ କିମ୍ବା ଅଧିକ ଜ୍ୱର ଅଛି କି? ହଁ 1, ନା 2, ଅନିଶ୍ଚିତ 3 ଦବାନ୍ତୁ।",
         },
     ]
     lang = req.language if req.language in {"en", "hi", "te", "or"} else "hi"
@@ -608,8 +693,9 @@ def ivr_dtmf_step(req: IvrStepRequest) -> dict[str, Any]:
             "answers": answers,
         }
 
-    if req.dtmf_digit not in {"1", "2"}:
-        idx = min(req.step, len(prompts) - 1)
+    idx = min(req.step, len(prompts) - 1)
+    valid_digits = {"1", "2"} if idx == 0 else {"1", "2", "3"}
+    if req.dtmf_digit not in valid_digits:
         return {
             "completed": False,
             "step": idx,
@@ -618,7 +704,7 @@ def ivr_dtmf_step(req: IvrStepRequest) -> dict[str, Any]:
         }
 
     # Record answer for current step
-    current_key = prompts[min(req.step, len(prompts) - 1)]["key"]
+    current_key = prompts[idx]["key"]
     answers[current_key] = req.dtmf_digit
 
     # Consent denied -> end call cleanly without recording data
@@ -640,20 +726,27 @@ def ivr_dtmf_step(req: IvrStepRequest) -> dict[str, Any]:
             "answers": answers,
         }
 
-    # Final step reached -> map DTMF yes responses to deterministic symptoms & persist
+    # Final step reached -> map DTMF responses to deterministic symptoms & persist
     symptoms: list[str] = []
+    uncertain_count = 0
     if answers.get("severe_headache_vision") == "1":
         symptoms.extend(["severe_headache", "blurred_vision"])
+    elif answers.get("severe_headache_vision") == "3":
+        uncertain_count += 1
     if answers.get("swelling_or_dizziness") == "1":
         symptoms.extend(["pedal_edema", "dizziness"])
+    elif answers.get("swelling_or_dizziness") == "3":
+        uncertain_count += 1
     if answers.get("bleeding_or_fever") == "1":
         symptoms.extend(["bleeding", "fever"])
+    elif answers.get("bleeding_or_fever") == "3":
+        uncertain_count += 1
 
     consent = create_consent_record(language=lang, short_code=req.short_code)
     triage_req = TriageRequest(
         consent_token=consent["consent_token"],
         symptoms=symptoms,
-        asr_confidence=1.0,
+        asr_confidence=0.65 if uncertain_count > 0 else 1.0,
         input_mode="ivr_dtmf",
         source_channel="vani_swasthya_ivr",
         language=lang,

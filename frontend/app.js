@@ -78,6 +78,7 @@ const state = {
   patientToken: null,
   grantedAt: null,
   asrConfidence: 0.92,
+  isSubmitting: false,
   lastGuidanceText: "",
   selectedPatientToken: null,
   selectedEscalationId: null,
@@ -267,20 +268,23 @@ function updateAsrConfidenceUI(conf) {
 function collectSelectedSymptoms() {
   const set = new Set();
   document.querySelectorAll(".symptom-cb:checked").forEach((cb) => set.add(cb.value));
-  document.querySelectorAll(".icon-symptom-btn.selected").forEach((btn) => {
-    set.add(btn.getAttribute("data-symptom"));
-  });
+  const fallbackVisible = !document.getElementById("lowAsrFallbackPanel").classList.contains("hidden");
+  if (fallbackVisible) {
+    document.querySelectorAll(".icon-symptom-btn.selected").forEach((btn) => {
+      set.add(btn.getAttribute("data-symptom"));
+    });
+  }
   return Array.from(set);
 }
 
 function syncSymptomsToUi(symptoms) {
   const norm = new Set((symptoms || []).map((s) => String(s).toLowerCase()));
   document.querySelectorAll(".symptom-cb").forEach((cb) => {
-    if (norm.has(cb.value)) cb.checked = true;
+    cb.checked = norm.has(cb.value);
   });
   document.querySelectorAll(".icon-symptom-btn").forEach((btn) => {
     const code = btn.getAttribute("data-symptom");
-    if (norm.has(code)) btn.classList.add("selected");
+    btn.classList.toggle("selected", norm.has(code));
   });
 }
 
@@ -336,9 +340,15 @@ function abbreviateSymptomClient(sym) {
 
 function buildCompactSmsClient(code, hb, sys, dia, risk, symptoms) {
   const cleanCode = String(code || "000").replace(/[^A-Za-z0-9]/g, "").slice(0, 8) || "000";
-  const hbStr = hb !== null && !Number.isNaN(hb) ? Number(hb).toFixed(1) : "NA";
-  const bpStr = sys && dia ? `${sys}/${dia}` : "NA";
-  const basePayload = `GS|ID:${cleanCode}|HB:${hbStr}|BP:${bpStr}|RISK:${risk}`;
+  const parts = ["GS", `ID:${cleanCode}`];
+  if (hb !== null && hb !== undefined && !Number.isNaN(Number(hb))) {
+    parts.push(`HB:${Number(hb).toFixed(1)}`);
+  }
+  if (sys && dia) {
+    parts.push(`BP:${sys}/${dia}`);
+  }
+  parts.push(`RISK:${risk}`);
+  const basePayload = parts.join("|");
   let payload = basePayload;
   if (symptoms && symptoms.length) {
     const unique = Array.from(new Set(symptoms.map((s) => String(s).trim().toLowerCase().replace(/[-\s]+/g, "_")).filter(Boolean)));
@@ -402,7 +412,10 @@ async function apiFetch(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, options);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(body.detail || `Request failed (${res.status})`);
+    const err = new Error(body.detail || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.isHttpError = true;
+    throw err;
   }
   return body;
 }
@@ -506,6 +519,7 @@ async function handleRevokePurge() {
   document.getElementById("verbalConsentCheckbox").checked = false;
   document.getElementById("rawNameInput").value = "";
   document.getElementById("rawAbdmInput").value = "";
+  syncSymptomsToUi([]);
   document.getElementById("clinicalCaptureWrapper").classList.add("opacity-60", "pointer-events-none");
   document.getElementById("consentStatusBox").classList.add("hidden");
   document.getElementById("triageResultCard").classList.add("hidden");
@@ -578,6 +592,7 @@ async function processMcpImage(file) {
       }
       if (Array.isArray(extracted.symptoms)) syncSymptomsToUi(extracted.symptoms);
     }
+    validateVitalsForm();
     progressEl.textContent = `Done (${(data.structured_extraction && data.structured_extraction.provider) || "OCR"})`;
     showToast("MCP Card OCR completed; PII masked and clinical values populated.", "success");
   } catch (err) {
@@ -680,6 +695,7 @@ async function handleExtractTranscript() {
     if (d.bp_systolic) document.getElementById("bpSysInput").value = d.bp_systolic;
     if (d.bp_diastolic) document.getElementById("bpDiaInput").value = d.bp_diastolic;
     if (Array.isArray(d.symptoms)) syncSymptomsToUi(d.symptoms);
+    validateVitalsForm();
     showToast(`Structured JSON extracted (${res.provider}); PII masked before call.`, "success");
   } catch (err) {
     showToast(`Extraction error: ${err.message}`, "error");
@@ -687,71 +703,208 @@ async function handleExtractTranscript() {
 }
 
 // ---------------------------------------------------------------------------
-// Triage Submission & Offline Queue Sync
+// Triage Submission, Vitals Range Validation & Offline Queue Sync
 // ---------------------------------------------------------------------------
+const VITALS_RULES = [
+  { id: "hbInput", errId: "hbError", label: "Hemoglobin", min: 3, max: 20, unit: "g/dL" },
+  { id: "bpSysInput", errId: "bpSysError", label: "BP Systolic", min: 60, max: 250, unit: "mmHg" },
+  { id: "bpDiaInput", errId: "bpDiaError", label: "BP Diastolic", min: 40, max: 150, unit: "mmHg" },
+  { id: "tempInput", errId: "tempError", label: "Temperature", min: 34, max: 43, unit: "°C" },
+  { id: "spo2Input", errId: "spo2Error", label: "SpO2", min: 0, max: 100, unit: "%" },
+];
+
+function validateVitalsForm() {
+  const errors = [];
+  const parsed = {};
+
+  for (const rule of VITALS_RULES) {
+    const inputEl = document.getElementById(rule.id);
+    const errEl = document.getElementById(rule.errId);
+    const raw = inputEl.value.trim();
+    let msg = "";
+
+    if (raw !== "") {
+      const val = Number(raw);
+      if (Number.isNaN(val) || val < rule.min || val > rule.max) {
+        msg = `${rule.label} must be ${rule.min}–${rule.max} ${rule.unit}.`;
+      } else {
+        parsed[rule.id] = val;
+      }
+    }
+
+    if (msg) {
+      errors.push(msg);
+      errEl.textContent = msg;
+      errEl.classList.remove("hidden");
+      inputEl.classList.add("border-rose-500", "bg-rose-50");
+      inputEl.classList.remove("border-slate-300");
+    } else {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+      inputEl.classList.remove("border-rose-500", "bg-rose-50");
+      inputEl.classList.add("border-slate-300");
+    }
+  }
+
+  if (
+    parsed.bpSysInput !== undefined &&
+    parsed.bpDiaInput !== undefined &&
+    parsed.bpDiaInput >= parsed.bpSysInput
+  ) {
+    const bpOrderMsg = "BP Diastolic must be lower than BP Systolic.";
+    errors.push(bpOrderMsg);
+    const diaErrEl = document.getElementById("bpDiaError");
+    const diaInputEl = document.getElementById("bpDiaInput");
+    diaErrEl.textContent = bpOrderMsg;
+    diaErrEl.classList.remove("hidden");
+    diaInputEl.classList.add("border-rose-500", "bg-rose-50");
+    diaInputEl.classList.remove("border-slate-300");
+  }
+
+  const summaryEl = document.getElementById("vitalsValidationError");
+  const submitBtn = document.getElementById("submitTriageBtn");
+  if (errors.length > 0) {
+    summaryEl.textContent = `Fix invalid vitals before running triage: ${errors.join(" ")}`;
+    summaryEl.classList.remove("hidden");
+    submitBtn.disabled = true;
+    return false;
+  }
+
+  summaryEl.textContent = "";
+  summaryEl.classList.add("hidden");
+  submitBtn.disabled = false;
+  return true;
+}
+
 async function handleSubmitTriage() {
+  if (state.isSubmitting) return;
+
+  const isOffline = Boolean(document.getElementById("offlineToggle").checked);
+  state.offlineMode = isOffline;
+
   if (!state.consentToken) {
     showToast("Log verbal consent first before running triage.", "warn");
     return;
   }
-
-  const hbVal = parseFloat(document.getElementById("hbInput").value);
-  const sysVal = parseInt(document.getElementById("bpSysInput").value, 10);
-  const diaVal = parseInt(document.getElementById("bpDiaInput").value, 10);
-  const tempVal = parseFloat(document.getElementById("tempInput").value);
-  const spo2Val = parseInt(document.getElementById("spo2Input").value, 10);
-  const gwVal = parseInt(document.getElementById("gestationalWeeksInput").value, 10) || null;
-  const symptoms = collectSelectedSymptoms();
-  const shortCode = document.getElementById("shortCodeInput").value.trim() || "405";
-
-  const payload = {
-    consent_token: state.consentToken,
-    hb: Number.isNaN(hbVal) ? null : hbVal,
-    bp_systolic: Number.isNaN(sysVal) ? null : sysVal,
-    bp_diastolic: Number.isNaN(diaVal) ? null : diaVal,
-    temp_c: Number.isNaN(tempVal) ? null : tempVal,
-    spo2: Number.isNaN(spo2Val) ? null : spo2Val,
-    gestational_weeks: gwVal,
-    symptoms,
-    asr_confidence: state.asrConfidence,
-    input_mode: state.asrConfidence < 0.75 ? "icon_buttons" : "voice",
-    source_channel: "asha_app",
-    language: state.lang,
-    generate_sms: true,
-  };
-
-  if (state.offlineMode) {
-    await queueOfflineAssessment(payload, shortCode);
+  if (!validateVitalsForm()) {
+    showToast("Please fix out-of-range vitals values before submitting.", "error");
     return;
   }
 
+  const submitBtn = document.getElementById("submitTriageBtn");
+  state.isSubmitting = true;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Saving...";
+
   try {
-    const res = await apiFetch("/api/triage", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    renderTriageResult(res);
-    showToast(`Triage saved to SQLite: ${res.triage.risk_level} RISK (${res.patient_token}).`, "success");
-    checkBackendHealth();
-    if (res.escalation) {
-      loadDoctorDashboard(res.patient_token, res.escalation.escalation_id);
+    const hbVal = parseFloat(document.getElementById("hbInput").value);
+    const sysVal = parseInt(document.getElementById("bpSysInput").value, 10);
+    const diaVal = parseInt(document.getElementById("bpDiaInput").value, 10);
+    const tempVal = parseFloat(document.getElementById("tempInput").value);
+    const spo2Val = parseInt(document.getElementById("spo2Input").value, 10);
+    const gwVal = parseInt(document.getElementById("gestationalWeeksInput").value, 10) || null;
+    const symptoms = collectSelectedSymptoms();
+    const shortCode = document.getElementById("shortCodeInput").value.trim() || "405";
+
+    // If user previously created an offline-only consent token (e.g. during Drill 1) and is now Online,
+    // register a real backend consent token before posting to /api/triage.
+    if (!isOffline && state.consentToken.includes("OFFLINE") && document.getElementById("verbalConsentCheckbox").checked) {
+      try {
+        const consentRes = await apiFetch("/api/consent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            verbal_confirmed: true,
+            language: state.lang,
+            short_code: shortCode,
+            raw_name: document.getElementById("rawNameInput").value.trim() || null,
+            raw_abdm_id: document.getElementById("rawAbdmInput").value.trim() || null,
+            gestational_weeks: gwVal,
+          }),
+        });
+        state.consentToken = consentRes.consent_token;
+        state.patientToken = consentRes.patient_token;
+        state.grantedAt = consentRes.granted_at;
+        activateConsentUI();
+      } catch {
+        // handled cleanly by /api/triage network error handling below
+      }
     }
-  } catch (err) {
-    showToast(`Backend unreachable (${err.message}); queuing offline + generating SMS payload.`, "warn");
-    await queueOfflineAssessment(payload, shortCode);
+
+    const payload = {
+      consent_token: state.consentToken,
+      hb: Number.isNaN(hbVal) ? null : hbVal,
+      bp_systolic: Number.isNaN(sysVal) ? null : sysVal,
+      bp_diastolic: Number.isNaN(diaVal) ? null : diaVal,
+      temp_c: Number.isNaN(tempVal) ? null : tempVal,
+      spo2: Number.isNaN(spo2Val) ? null : spo2Val,
+      gestational_weeks: gwVal,
+      symptoms,
+      asr_confidence: state.asrConfidence,
+      input_mode: state.asrConfidence < 0.75 ? "icon_buttons" : "voice",
+      source_channel: "asha_app",
+      language: state.lang,
+      offline_mode: isOffline,
+      generate_sms: isOffline,
+    };
+
+    if (isOffline) {
+      await queueOfflineAssessment(payload, shortCode);
+      return;
+    }
+
+    try {
+      const res = await apiFetch("/api/triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      renderTriageResult(res);
+      showToast(`Triage saved to SQLite: ${res.triage.risk_level} RISK (${res.patient_token}).`, "success");
+      checkBackendHealth();
+      if (res.escalation) {
+        loadDoctorDashboard(res.patient_token, res.escalation.escalation_id);
+      }
+    } catch (err) {
+      if (err && err.isHttpError) {
+        // Backend responded with 4xx/5xx (e.g., missing/revoked consent or validation error) — do NOT silently queue offline.
+        showToast(`Server rejected triage (${err.status}): ${err.message}`, "error");
+        return;
+      }
+      showToast(`Network unreachable (${err.message}); queuing offline + generating SMS payload.`, "warn");
+      await queueOfflineAssessment(payload, shortCode);
+    }
+  } finally {
+    state.isSubmitting = false;
+    submitBtn.textContent = "Run Deterministic ICMR Triage & Save";
+    validateVitalsForm();
   }
 }
 
 async function queueOfflineAssessment(payload, shortCode) {
-  const approxRisk =
-    (payload.hb !== null && payload.hb < 7.0) ||
+  const syms = payload.symptoms || [];
+  const hasHighDangerSym = syms.some((s) => HIGH_DANGER_SYMPTOMS_CLIENT.has(s));
+  const hasPreeclampsiaSign = syms.some((s) =>
+    ["severe_headache", "blurred_vision", "pedal_edema", "swelling", "convulsions"].includes(s)
+  );
+  const isHigh =
+    (payload.hb !== null && (payload.hb < 7.0 || (payload.hb <= 7.5 && (payload.gestational_weeks || (payload.bp_systolic >= 140))))) ||
+    (payload.bp_systolic >= 160 || payload.bp_diastolic >= 110) ||
     (payload.bp_systolic >= 155 || payload.bp_diastolic >= 95) ||
-    payload.symptoms.some((s) => ["bleeding", "severe_headache", "blurred_vision"].includes(s))
-      ? "HIGH"
-      : payload.asr_confidence < 0.75 || (payload.hb !== null && payload.hb < 11.0)
-      ? "MODERATE"
-      : "LOW";
+    ((payload.bp_systolic >= 140 || payload.bp_diastolic >= 90) && hasPreeclampsiaSign) ||
+    hasHighDangerSym ||
+    (payload.spo2 !== null && payload.spo2 < 92) ||
+    (payload.temp_c !== null && payload.temp_c >= 39.0);
+
+  const isModerate =
+    !isHigh &&
+    (payload.asr_confidence < 0.75 ||
+      (payload.hb !== null && payload.hb < 11.0) ||
+      (payload.bp_systolic >= 140 || payload.bp_diastolic >= 90) ||
+      (payload.temp_c !== null && payload.temp_c >= 38.0) ||
+      syms.length > 0);
+
+  const approxRisk = isHigh ? "HIGH" : isModerate ? "MODERATE" : "LOW";
 
   const smsPayload = buildCompactSmsClient(
     shortCode,
@@ -762,22 +915,30 @@ async function queueOfflineAssessment(payload, shortCode) {
     payload.symptoms
   );
 
-  await enqueueOfflineItem({
-    ...payload,
-    verbal_confirmed: true,
-    short_code: shortCode,
-    recorded_at: new Date().toISOString(),
-  });
-
   const localSms = JSON.parse(localStorage.getItem(OFFLINE_SMS_KEY) || "[]");
-  localSms.unshift({
-    patient_token: `GS-${shortCode}`,
-    payload: smsPayload,
-    char_count: smsPayload.length,
-    direction: "QUEUED_OFFLINE_SMS",
-    created_at: new Date().toISOString(),
-  });
-  localStorage.setItem(OFFLINE_SMS_KEY, JSON.stringify(localSms));
+  const nowMs = Date.now();
+  const isDupSms = localSms.some(
+    (s) =>
+      s.patient_token === `GS-${shortCode}` &&
+      s.payload === smsPayload &&
+      Math.abs(nowMs - Date.parse(s.created_at || 0)) <= 5000
+  );
+  if (!isDupSms) {
+    await enqueueOfflineItem({
+      ...payload,
+      verbal_confirmed: true,
+      short_code: shortCode,
+      recorded_at: new Date().toISOString(),
+    });
+    localSms.unshift({
+      patient_token: `GS-${shortCode}`,
+      payload: smsPayload,
+      char_count: smsPayload.length,
+      direction: "QUEUED_OFFLINE_SMS",
+      created_at: new Date().toISOString(),
+    });
+    localStorage.setItem(OFFLINE_SMS_KEY, JSON.stringify(localSms));
+  }
 
   renderTriageResult({
     triage: {
@@ -829,11 +990,58 @@ async function handleSyncQueue() {
 // ---------------------------------------------------------------------------
 // View 2: Vani-Swasthya IVR Simulator & SMS Monitor
 // ---------------------------------------------------------------------------
+const LOCAL_IVR_PROMPTS = [
+  {
+    key: "consent",
+    prompt: "Welcome to Gramin-Setu Vani-Swasthya. Do you give verbal consent to record health checkup? Press 1 for Yes, 2 for No.",
+  },
+  {
+    key: "severe_headache_vision",
+    prompt: "Do you have severe headache or blurred vision today? Press 1 for Yes, 2 for No, 3 if Unsure.",
+  },
+  {
+    key: "swelling_or_dizziness",
+    prompt: "Do you have swelling in feet/face or dizziness? Press 1 for Yes, 2 for No, 3 if Unsure.",
+  },
+  {
+    key: "bleeding_or_fever",
+    prompt: "Do you have bleeding or high fever? Press 1 for Yes, 2 for No, 3 if Unsure.",
+  },
+];
+
+function getIvrShortCode() {
+  const val = document.getElementById("shortCodeInput").value.trim();
+  return val || "406";
+}
+
+function showIvrCompletion(riskLevel, smsPayload, consentDenied = false) {
+  const box = document.getElementById("ivrCompletionBox");
+  const title = document.getElementById("ivrCompletionTitle");
+  const payloadEl = document.getElementById("ivrCompletionPayload");
+  box.classList.remove("hidden");
+  if (consentDenied) {
+    title.textContent = "Call Complete — Consent Declined (No Data Saved)";
+    title.className = "text-amber-300 font-bold";
+    payloadEl.textContent = "Zero PII or clinical packets emitted.";
+    return;
+  }
+  title.textContent = `Call Complete — Risk: ${riskLevel}, SMS Packet Sent`;
+  title.className = riskLevel === "HIGH" ? "text-rose-400 font-bold" : "text-emerald-300 font-bold";
+  payloadEl.textContent = smsPayload || "SMS packet logged in Niramaya Gateway.";
+}
+
 async function startIvrCall() {
-  state.ivr = { active: true, step: 0, answers: {}, history: [] };
+  state.ivr = { active: true, busy: false, step: 0, answers: {}, history: [] };
+  document.getElementById("ivrCompletionBox").classList.add("hidden");
   document.getElementById("ivrStatusLine").textContent = "CALL CONNECTED";
   document.getElementById("ivrStepCounter").textContent = "Step 0";
   document.getElementById("ivrLogLine").textContent = "DTMF History: Connected";
+
+  if (state.offlineMode) {
+    document.getElementById("ivrPromptScreen").textContent = LOCAL_IVR_PROMPTS[0].prompt;
+    if (document.getElementById("ivrTtsToggle").checked) speakText(LOCAL_IVR_PROMPTS[0].prompt);
+    return;
+  }
 
   try {
     const res = await apiFetch("/api/ivr/step", {
@@ -844,15 +1052,53 @@ async function startIvrCall() {
         step: 0,
         dtmf_digit: null,
         language: state.lang,
-        short_code: document.getElementById("shortCodeInput").value.trim() || "406",
+        short_code: getIvrShortCode(),
         answers: {},
       }),
     });
     document.getElementById("ivrPromptScreen").textContent = res.prompt;
     if (document.getElementById("ivrTtsToggle").checked) speakText(res.prompt);
   } catch (err) {
-    document.getElementById("ivrPromptScreen").textContent = `IVR API error: ${err.message}`;
+    document.getElementById("ivrPromptScreen").textContent = LOCAL_IVR_PROMPTS[0].prompt;
   }
+}
+
+async function completeIvrOffline(shortCode, answers) {
+  const symptoms = [];
+  let uncertain = 0;
+  if (answers.severe_headache_vision === "1") symptoms.push("severe_headache", "blurred_vision");
+  else if (answers.severe_headache_vision === "3") uncertain += 1;
+  if (answers.swelling_or_dizziness === "1") symptoms.push("pedal_edema", "dizziness");
+  else if (answers.swelling_or_dizziness === "3") uncertain += 1;
+  if (answers.bleeding_or_fever === "1") symptoms.push("bleeding", "fever");
+  else if (answers.bleeding_or_fever === "3") uncertain += 1;
+
+  const isHigh = symptoms.some((s) => HIGH_DANGER_SYMPTOMS_CLIENT.has(s));
+  const isMod = !isHigh && (symptoms.length > 0 || uncertain > 0);
+  const risk = isHigh ? "HIGH" : isMod ? "MODERATE" : "LOW";
+  const smsPayload = buildCompactSmsClient(shortCode, null, null, null, risk, symptoms);
+
+  await enqueueOfflineItem({
+    consent_token: `CONSENT-${shortCode}-IVR-${Date.now().toString().slice(-4)}`,
+    verbal_confirmed: true,
+    short_code: shortCode,
+    language: state.lang,
+    symptoms,
+    asr_confidence: uncertain > 0 ? 0.65 : 1.0,
+    input_mode: "ivr_dtmf",
+    recorded_at: new Date().toISOString(),
+  });
+
+  const localSms = JSON.parse(localStorage.getItem(OFFLINE_SMS_KEY) || "[]");
+  localSms.unshift({
+    patient_token: `GS-${shortCode}`,
+    payload: smsPayload,
+    char_count: smsPayload.length,
+    direction: "QUEUED_IVR_SMS",
+    created_at: new Date().toISOString(),
+  });
+  localStorage.setItem(OFFLINE_SMS_KEY, JSON.stringify(localSms));
+  return { risk, smsPayload };
 }
 
 async function sendIvrDtmf(digit) {
@@ -860,10 +1106,47 @@ async function sendIvrDtmf(digit) {
     showToast("Press 'Start Missed-Call IVR' first to connect the call.", "info");
     return;
   }
+  if (state.ivr.busy) return;
+  state.ivr.busy = true;
+
   state.ivr.history.push(digit);
   document.getElementById("ivrLogLine").textContent = `DTMF History: ${state.ivr.history.join(" -> ")}`;
+  const shortCode = getIvrShortCode();
 
   try {
+    if (state.offlineMode) {
+      const idx = Math.min(state.ivr.step, LOCAL_IVR_PROMPTS.length - 1);
+      const valid = idx === 0 ? ["1", "2"] : ["1", "2", "3"];
+      if (!valid.includes(digit)) {
+        document.getElementById("ivrPromptScreen").textContent = `Invalid key. ${LOCAL_IVR_PROMPTS[idx].prompt}`;
+        return;
+      }
+      const key = LOCAL_IVR_PROMPTS[idx].key;
+      state.ivr.answers[key] = digit;
+      if (key === "consent" && digit === "2") {
+        state.ivr.active = false;
+        document.getElementById("ivrStatusLine").textContent = "ENDED (NO CONSENT)";
+        document.getElementById("ivrPromptScreen").textContent = "Consent declined. No data saved. Call ended.";
+        showIvrCompletion("NONE", "", true);
+        return;
+      }
+      const nextStep = state.ivr.step + 1;
+      if (nextStep < LOCAL_IVR_PROMPTS.length) {
+        state.ivr.step = nextStep;
+        document.getElementById("ivrStepCounter").textContent = `Step ${nextStep}`;
+        document.getElementById("ivrPromptScreen").textContent = LOCAL_IVR_PROMPTS[nextStep].prompt;
+        if (document.getElementById("ivrTtsToggle").checked) speakText(LOCAL_IVR_PROMPTS[nextStep].prompt);
+        return;
+      }
+      const { risk, smsPayload } = await completeIvrOffline(shortCode, state.ivr.answers);
+      state.ivr.active = false;
+      document.getElementById("ivrStatusLine").textContent = `COMPLETED · ${risk}`;
+      document.getElementById("ivrPromptScreen").textContent = `Offline IVR complete (${risk}). Queued SMS packet.`;
+      showIvrCompletion(risk, smsPayload, false);
+      await loadSmsPackets();
+      return;
+    }
+
     const res = await apiFetch("/api/ivr/step", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -872,7 +1155,7 @@ async function sendIvrDtmf(digit) {
         step: state.ivr.step,
         dtmf_digit: digit,
         language: state.lang,
-        short_code: document.getElementById("shortCodeInput").value.trim() || "406",
+        short_code: shortCode,
         answers: state.ivr.answers,
       }),
     });
@@ -885,19 +1168,31 @@ async function sendIvrDtmf(digit) {
 
     if (res.completed) {
       state.ivr.active = false;
+      const risk = res.triage_outcome?.triage?.risk_level || "DONE";
+      const smsPayload = res.triage_outcome?.sms_packet?.payload || "";
       document.getElementById("ivrStatusLine").textContent = res.consent_denied
         ? "ENDED (NO CONSENT)"
-        : `COMPLETED · ${res.triage_outcome?.triage?.risk_level || "DONE"}`;
-      loadSmsPackets();
-      checkBackendHealth();
+        : `COMPLETED · ${risk}`;
+      showIvrCompletion(risk, smsPayload, Boolean(res.consent_denied));
+      await loadSmsPackets();
+      await checkBackendHealth();
+      if (res.triage_outcome?.escalation) {
+        await loadDoctorDashboard(
+          res.triage_outcome.patient_token,
+          res.triage_outcome.escalation.escalation_id
+        );
+      }
     }
   } catch (err) {
     document.getElementById("ivrPromptScreen").textContent = `IVR step error: ${err.message}`;
+  } finally {
+    state.ivr.busy = false;
   }
 }
 
 function resetIvrCall() {
-  state.ivr = { active: false, step: 0, answers: {}, history: [] };
+  state.ivr = { active: false, busy: false, step: 0, answers: {}, history: [] };
+  document.getElementById("ivrCompletionBox").classList.add("hidden");
   document.getElementById("ivrStatusLine").textContent = "IDLE — READY";
   document.getElementById("ivrStepCounter").textContent = "Step 0";
   document.getElementById("ivrPromptScreen").textContent =
@@ -922,6 +1217,9 @@ async function loadSmsPackets() {
     // offline or backend unavailable
   }
 
+  // Always show newest SMS packets first so newly completed IVR calls appear immediately at the top
+  packets.sort((a, b) => (Date.parse(b.created_at || 0) || 0) - (Date.parse(a.created_at || 0) || 0));
+
   if (!packets.length) {
     container.innerHTML = `<p class="text-xs text-slate-500">No SMS packets recorded yet.</p>`;
     return;
@@ -937,10 +1235,21 @@ async function loadSmsPackets() {
         ? "bg-amber-100 text-amber-800 border-amber-300"
         : "bg-emerald-100 text-emerald-800 border-emerald-300";
 
+      const dir = pkt.direction || "SMS";
+      const channelClass =
+        dir === "QUEUED_IVR_SMS"
+          ? "bg-sky-100 text-sky-900 border-sky-300"
+          : dir.includes("OFFLINE")
+          ? "bg-amber-100 text-amber-900 border-amber-300"
+          : "bg-emerald-100 text-emerald-900 border-emerald-300";
+
       return `
         <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span class="font-bold text-slate-800">${pkt.patient_token} · ${pkt.direction || "SMS"}</span>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-slate-900">${pkt.patient_token}</span>
+              <span class="px-2 py-0.5 rounded border font-bold ${channelClass}">${dir}</span>
+            </div>
             <span class="px-2 py-0.5 rounded-full border font-bold ${badgeClass}">${len}/160 chars</span>
           </div>
           <div class="font-mono text-xs bg-slate-900 text-emerald-300 px-3 py-2 rounded-lg break-all font-semibold">
@@ -1420,11 +1729,31 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".icon-symptom-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       btn.classList.toggle("selected");
-      syncSymptomsToUi(collectSelectedSymptoms());
+      const selectedIcons = Array.from(
+        document.querySelectorAll(".icon-symptom-btn.selected")
+      ).map((b) => b.getAttribute("data-symptom"));
+      const checkedBoxes = Array.from(
+        document.querySelectorAll(".symptom-cb:checked")
+      ).map((cb) => cb.value);
+      const code = btn.getAttribute("data-symptom");
+      const merged = new Set([...checkedBoxes, ...selectedIcons]);
+      if (!btn.classList.contains("selected")) merged.delete(code);
+      syncSymptomsToUi(Array.from(merged));
+    });
+  });
+  document.querySelectorAll(".symptom-cb").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      document.querySelectorAll(`.icon-symptom-btn[data-symptom="${cb.value}"]`).forEach((btn) => {
+        btn.classList.toggle("selected", cb.checked);
+      });
     });
   });
 
-  // Triage + TTS guidance
+  // Vitals live validation + Triage + TTS guidance
+  document.querySelectorAll(".vitals-input").forEach((el) => {
+    el.addEventListener("input", validateVitalsForm);
+    el.addEventListener("change", validateVitalsForm);
+  });
   document.getElementById("submitTriageBtn").addEventListener("click", handleSubmitTriage);
   document.getElementById("speakGuidanceBtn").addEventListener("click", () => {
     speakText(state.lastGuidanceText);
@@ -1434,6 +1763,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("startIvrCallBtn").addEventListener("click", startIvrCall);
   document.getElementById("resetIvrCallBtn").addEventListener("click", resetIvrCall);
   document.getElementById("refreshSmsBtn").addEventListener("click", loadSmsPackets);
+  document.getElementById("clearLocalSmsBtn").addEventListener("click", async () => {
+    await clearOfflineQueue();
+    await loadSmsPackets();
+    showToast("Cleared local browser offline queue & cached SMS entries.", "info");
+  });
   document.querySelectorAll(".dtmf-key").forEach((btn) => {
     btn.addEventListener("click", () => sendIvrDtmf(btn.getAttribute("data-dtmf")));
   });
@@ -1456,6 +1790,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   applyLanguage("en");
   updateAsrConfidenceUI(0.92);
+  validateVitalsForm();
   refreshOfflineQueueCount();
   checkBackendHealth();
   loadSmsPackets();

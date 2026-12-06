@@ -343,6 +343,53 @@ def insert_vitals_record(
         return int(cur.lastrowid)
 
 
+def find_recent_duplicate_vitals(
+    patient_token: str,
+    hb: float | None,
+    bp_systolic: int | None,
+    bp_diastolic: int | None,
+    temp_c: float | None,
+    spo2: int | None,
+    symptoms: list[str],
+    window_seconds: int = 5,
+    db_path: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """Return existing vitals row if an identical submission arrived within window_seconds."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM vitals WHERE patient_token = ? ORDER BY id DESC LIMIT 1",
+            (patient_token,),
+        ).fetchone()
+    if not row:
+        return None
+    row_dict = dict(row)
+    try:
+        prev_dt = datetime.fromisoformat(row_dict["recorded_at"])
+        if prev_dt.tzinfo is None:
+            prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+        age = abs((datetime.now(timezone.utc) - prev_dt).total_seconds())
+    except Exception:
+        return None
+
+    if age > window_seconds:
+        return None
+
+    same_vitals = (
+        row_dict["hb"] == hb
+        and row_dict["bp_systolic"] == bp_systolic
+        and row_dict["bp_diastolic"] == bp_diastolic
+        and row_dict["temp_c"] == temp_c
+        and row_dict["spo2"] == spo2
+        and row_dict["symptoms_json"] == json.dumps(symptoms)
+    )
+    if not same_vitals:
+        return None
+    row_dict["symptoms"] = json.loads(row_dict.pop("symptoms_json", "[]"))
+    row_dict["fired_rules"] = json.loads(row_dict.pop("fired_rules_json", "[]"))
+    return row_dict
+
+
 def insert_sms_packet(
     patient_token: str,
     vitals_id: int | None,
@@ -350,10 +397,30 @@ def insert_sms_packet(
     direction: str = "OUTBOUND_OFFLINE",
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Store a generated <160-char SMS fallback packet."""
+    """Store a generated <160-char SMS packet, deduplicating identical bursts within 5s."""
     init_db(db_path)
     now = utc_now_iso()
     with get_connection(db_path) as conn:
+        recent = conn.execute(
+            """
+            SELECT * FROM sms_packets
+            WHERE patient_token = ? AND payload = ? AND direction = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (patient_token, payload, direction),
+        ).fetchone()
+        if recent:
+            try:
+                prev_dt = datetime.fromisoformat(recent["created_at"])
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                if abs((datetime.now(timezone.utc) - prev_dt).total_seconds()) <= 5:
+                    existing = dict(recent)
+                    existing["deduplicated"] = True
+                    return existing
+            except Exception:
+                pass
+
         cur = conn.execute(
             """
             INSERT INTO sms_packets (patient_token, vitals_id, payload, char_count, direction, created_at)

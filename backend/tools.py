@@ -255,6 +255,7 @@ def sms_fallback_encoder_tool(
     persist: bool = False,
     patient_token: str | None = None,
     vitals_id: int | None = None,
+    direction: str = "OUTBOUND_OFFLINE",
     db_path: str | None = None,
 ) -> dict[str, Any]:
     """Compress vitals and deterministic risk into a <160-character SMS payload.
@@ -262,11 +263,13 @@ def sms_fallback_encoder_tool(
     Example output: GS|ID:402|HB:7.1|BP:155/95|RISK:HIGH
     """
     clean_code = re.sub(r"[^A-Za-z0-9]", "", str(patient_code).replace("GS-", ""))[:8] or "000"
-    hb_str = f"{hb:.1f}" if hb is not None else "NA"
-    bp_str = f"{bp_systolic}/{bp_diastolic}" if (bp_systolic is not None and bp_diastolic is not None) else "NA"
-    risk_str = str(risk_level).upper()
-
-    base_payload = f"GS|ID:{clean_code}|HB:{hb_str}|BP:{bp_str}|RISK:{risk_str}"
+    parts = [f"GS", f"ID:{clean_code}"]
+    if hb is not None:
+        parts.append(f"HB:{hb:.1f}")
+    if bp_systolic is not None and bp_diastolic is not None:
+        parts.append(f"BP:{bp_systolic}/{bp_diastolic}")
+    parts.append(f"RISK:{str(risk_level).upper()}")
+    base_payload = "|".join(parts)
     payload = base_payload
     if symptoms:
         # Prioritize HIGH-danger symptoms first so critical red flags are never cut
@@ -294,7 +297,7 @@ def sms_fallback_encoder_tool(
             patient_token=p_tok,
             vitals_id=vitals_id,
             payload=payload,
-            direction="OUTBOUND_OFFLINE",
+            direction=direction,
             db_path=db_path,
         )
 

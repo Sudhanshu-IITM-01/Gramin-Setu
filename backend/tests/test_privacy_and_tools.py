@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
@@ -167,4 +168,161 @@ def test_vercel_db_path_and_cold_start_auto_seed(tmp_path: Path, monkeypatch: py
     with models.get_connection(cold_db) as conn:
         count = conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0]
     assert count == 3
+
+
+def test_dynamic_low_risk_triage_and_vitals_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Hb=13, BP=110/70 returns LOW risk + updated SMS, and out-of-range vitals are rejected."""
+    db_file = tmp_path / "test_dynamic.db"
+    monkeypatch.setenv("GRAMIN_SETU_DB_PATH", str(db_file))
+    models.init_db(db_file)
+
+    consent = models.create_consent_record(language="en", short_code="410", db_path=db_file)
+    res = main.ingest_and_triage(
+        main.TriageRequest(
+            consent_token=consent["consent_token"],
+            hb=13.0,
+            bp_systolic=110,
+            bp_diastolic=70,
+            spo2=98,
+            symptoms=[],
+            generate_sms=True,
+        )
+    )
+    assert res["triage"]["risk_level"] == "LOW"
+    assert res["triage"]["referral_target"] == "HOME_ASHA"
+    assert res["triage"]["mandatory_escalation"] is False
+    assert res["sms_packet"]["payload"] == "GS|ID:410|HB:13.0|BP:110/70|RISK:LOW"
+
+    with pytest.raises(ValidationError):
+        main.TriageRequest(consent_token=consent["consent_token"], spo2=106)
+    with pytest.raises(ValidationError):
+        main.TriageRequest(consent_token=consent["consent_token"], hb=25.0)
+    with pytest.raises(ValidationError):
+        main.TriageRequest(consent_token=consent["consent_token"], bp_systolic=110, bp_diastolic=120)
+
+
+def test_online_vs_offline_mode_does_not_alter_risk_level_and_omits_sms_when_online(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Online mode skips SMS/offline messaging for both LOW and HIGH risk cases."""
+    db_file = tmp_path / "test_online_offline.db"
+    monkeypatch.setenv("GRAMIN_SETU_DB_PATH", str(db_file))
+    models.init_db(db_file)
+
+    c1 = models.create_consent_record(language="en", short_code="411", db_path=db_file)
+    online_low = main.ingest_and_triage(
+        main.TriageRequest(
+            consent_token=c1["consent_token"],
+            hb=13.0,
+            bp_systolic=110,
+            bp_diastolic=70,
+            temp_c=37.0,
+            spo2=98,
+            symptoms=[],
+            offline_mode="false",
+            generate_sms="false",
+        )
+    )
+    assert online_low["triage"]["risk_level"] == "LOW"
+    assert online_low["sms_packet"] is None
+    assert online_low["escalation"] is None
+
+    c2 = models.create_consent_record(language="en", short_code="412", gestational_weeks=28, db_path=db_file)
+    online_high = main.ingest_and_triage(
+        main.TriageRequest(
+            consent_token=c2["consent_token"],
+            hb=7.1,
+            bp_systolic=155,
+            bp_diastolic=95,
+            gestational_weeks=28,
+            symptoms=["severe_headache", "blurred_vision", "pedal_edema"],
+            offline_mode=False,
+            generate_sms=False,
+        )
+    )
+    assert online_high["triage"]["risk_level"] == "HIGH"
+    assert online_high["escalation"] is not None
+    assert online_high["escalation"]["status"] == "PENDING"
+    assert online_high["sms_packet"] is None
+
+
+def test_sms_direction_labels_and_duplicate_burst_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify SMS direction reflects real online/offline state and duplicate bursts are deduplicated."""
+    db_file = tmp_path / "test_dedup.db"
+    monkeypatch.setenv("GRAMIN_SETU_DB_PATH", str(db_file))
+    models.init_db(db_file)
+
+    c_online = models.create_consent_record(language="en", short_code="420", db_path=db_file)
+    online_sms = main.ingest_and_triage(
+        main.TriageRequest(
+            consent_token=c_online["consent_token"],
+            hb=12.5,
+            bp_systolic=116,
+            bp_diastolic=74,
+            symptoms=[],
+            offline_mode=False,
+            generate_sms=True,
+        )
+    )
+    assert online_sms["sms_packet"]["stored_packet"]["direction"] == "OUTBOUND_ONLINE_SMS"
+
+    c_offline = models.create_consent_record(language="en", short_code="421", db_path=db_file)
+    first = main.ingest_and_triage(
+        main.TriageRequest(
+            consent_token=c_offline["consent_token"],
+            hb=13.0,
+            bp_systolic=110,
+            bp_diastolic=70,
+            symptoms=[],
+            offline_mode=True,
+            generate_sms=True,
+        )
+    )
+    second = main.ingest_and_triage(
+        main.TriageRequest(
+            consent_token=c_offline["consent_token"],
+            hb=13.0,
+            bp_systolic=110,
+            bp_diastolic=70,
+            symptoms=[],
+            offline_mode=True,
+            generate_sms=True,
+        )
+    )
+    assert first["sms_packet"]["stored_packet"]["direction"] == "QUEUED_OFFLINE_SMS"
+    assert second.get("deduplicated") is True
+    assert second["vitals_id"] == first["vitals_id"]
+
+    with models.get_connection(db_file) as conn:
+        vitals_cnt = conn.execute("SELECT COUNT(*) FROM vitals WHERE patient_token = 'GS-421'").fetchone()[0]
+        sms_cnt = conn.execute("SELECT COUNT(*) FROM sms_packets WHERE patient_token = 'GS-421'").fetchone()[0]
+    assert vitals_cnt == 1
+    assert sms_cnt == 1
+
+
+def test_ivr_completion_generates_queued_ivr_sms_packet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify completing IVR DTMF prompts runs triage on symptoms and emits QUEUED_IVR_SMS."""
+    db_file = tmp_path / "test_ivr.db"
+    monkeypatch.setenv("GRAMIN_SETU_DB_PATH", str(db_file))
+    models.init_db(db_file)
+
+    s0 = main.ivr_dtmf_step(main.IvrStepRequest(step=0, dtmf_digit="1", language="en", short_code="430", answers={}))
+    assert s0["completed"] is False
+    s1 = main.ivr_dtmf_step(main.IvrStepRequest(step=s0["step"], dtmf_digit="1", language="en", short_code="430", answers=s0["answers"]))
+    s2 = main.ivr_dtmf_step(main.IvrStepRequest(step=s1["step"], dtmf_digit="2", language="en", short_code="430", answers=s1["answers"]))
+    final = main.ivr_dtmf_step(main.IvrStepRequest(step=s2["step"], dtmf_digit="2", language="en", short_code="430", answers=s2["answers"]))
+
+    assert final["completed"] is True
+    outcome = final["triage_outcome"]
+    assert outcome["triage"]["risk_level"] == "HIGH"
+    assert outcome["sms_packet"]["payload"] == "GS|ID:430|RISK:HIGH|SYM:SHD,BLR"
+    assert outcome["sms_packet"]["stored_packet"]["direction"] == "QUEUED_IVR_SMS"
+
+    packets = models.list_sms_packets(limit=5, db_path=db_file)
+    assert len(packets) == 1
+    assert packets[0]["direction"] == "QUEUED_IVR_SMS"
 
