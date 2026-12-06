@@ -2,7 +2,9 @@
 
 > **Code Relay 5.0 — IIT Bhubaneswar (Web2 Track: AI for Bharat — Healthcare, Education & Rural Livelihoods)**
 
-An offline-first, voice-assisted maternal and rural primary-care triage PWA unifying **5 mechanisms** in a zero-build-step web app:
+**Gramin-Setu is a general rural health triage and escalation platform, with maternal health as a flagship demonstrated use-case due to its outsized impact on rural health outcomes in India. The architecture supports any symptom-and-vitals-based deterministic triage workflow.**
+
+An offline-first, voice-assisted rural primary-care triage PWA unifying **5 mechanisms** in a zero-build-step web app:
 1. **ASHA Sahayak** — Assisted intake with MCP card/prescription OCR (`Tesseract.js` + `pytesseract`) and multilingual speech input (`EN`/`HI`/`TE`/`OR`, zero typing for the patient).
 2. **Vani-Swasthya** — Feature-phone missed-call IVR simulator using DTMF keypad (`1 = Yes`, `2 = No`).
 3. **Niramaya Offline EHR** — Offline-first IndexedDB + `localStorage` queue that auto-compresses vitals into `<160`-char SMS packets (e.g., `GS|ID:402|HB:7.1|BP:155/95|RISK:HIGH`).
@@ -119,9 +121,10 @@ cd backend
 ..\.venv\Scripts\pytest.exe -v
 ```
 Seeded benchmark cases:
-- `GS-401`: Normal antenatal (`LOW` risk)
+- `GS-401`: Normal antenatal (`LOW` risk, maternal)
 - `GS-402`: High-risk pregnancy anemia + preeclampsia (`HIGH` risk, `HB: 7.1`, `BP: 155/95`, 2 longitudinal visits, mandatory escalation, `<160`-char SMS)
 - `GS-403`: Low-ASR-confidence uncertain case (`asr_confidence = 0.58 < 0.75`, `MODERATE` risk + icon fallback flag)
+- `GS-404`: Elderly respiratory emergency (`HIGH` risk, non-pregnancy `patient_type="elderly"`, `Fever` + `Persistent Cough` + `SpO2: 90%`, fires `ICMR_RESPIRATORY_RISK` & `ICMR_HYPOXIA_CRITICAL`)
 
 ### 5. Launch the App
 ```powershell

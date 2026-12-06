@@ -85,6 +85,8 @@ class ConsentRequest(BaseModel):
     short_code: str | None = None
     raw_name: str | None = Field(default=None, description="Accepted only to mask/discard; never persisted.")
     raw_abdm_id: str | None = Field(default=None, description="Hashed only; raw ID never persisted.")
+    patient_type: str = "general"
+    age: int | None = Field(default=None, ge=0, le=120)
     age_band: str = "20-29"
     gestational_weeks: int | None = None
 
@@ -99,6 +101,8 @@ class ExtractRequest(BaseModel):
 
 class TriageRequest(BaseModel):
     consent_token: str
+    patient_type: str | None = None
+    age: int | None = Field(default=None, ge=0, le=120)
     hb: float | None = Field(default=None, ge=3.0, le=20.0)
     bp_systolic: int | None = Field(default=None, ge=60, le=250)
     bp_diastolic: int | None = Field(default=None, ge=40, le=150)
@@ -146,6 +150,8 @@ class OfflineSyncItem(BaseModel):
     verbal_confirmed: bool = True
     short_code: str | None = None
     language: str = "hi"
+    patient_type: str | None = None
+    age: int | None = Field(default=None, ge=0, le=120)
     hb: float | None = Field(default=None, ge=3.0, le=20.0)
     bp_systolic: int | None = Field(default=None, ge=60, le=250)
     bp_diastolic: int | None = Field(default=None, ge=40, le=150)
@@ -245,15 +251,32 @@ def _process_triage_submission(
     patient_token = consent["patient_token"]
     consent_token = consent["consent_token"]
 
+    resolved_type = payload.patient_type
+    resolved_age = payload.age
+    if resolved_type is None or resolved_age is None:
+        with get_connection() as conn:
+            p_row = conn.execute(
+                "SELECT patient_type, age FROM patients WHERE patient_token = ?", (patient_token,)
+            ).fetchone()
+        if p_row:
+            if resolved_type is None:
+                resolved_type = p_row["patient_type"]
+            if resolved_age is None:
+                resolved_age = p_row["age"]
+    resolved_type = resolved_type if resolved_type in {"general", "pregnancy", "elderly"} else "pregnancy"
+    clean_gw = payload.gestational_weeks if resolved_type == "pregnancy" else None
+
     triage_result = icmr_deterministic_triage_tool(
         hb=payload.hb,
         bp_systolic=payload.bp_systolic,
         bp_diastolic=payload.bp_diastolic,
         symptoms=payload.symptoms,
         asr_confidence=payload.asr_confidence,
-        gestational_weeks=payload.gestational_weeks,
+        gestational_weeks=clean_gw,
         temp_c=payload.temp_c,
         spo2=payload.spo2,
+        patient_type=resolved_type,
+        age=resolved_age,
     )
 
     if force_high_risk_drill and triage_result["risk_level"] != "HIGH":
@@ -414,6 +437,8 @@ def capture_consent(req: ConsentRequest) -> dict[str, Any]:
         language=req.language,
         short_code=req.short_code,
         raw_abdm_id=req.raw_abdm_id,
+        patient_type=req.patient_type,
+        age=req.age,
         age_band=req.age_band,
         gestational_weeks=req.gestational_weeks,
     )
@@ -532,6 +557,8 @@ def sync_offline_queue(req: SyncRequest) -> dict[str, Any]:
             consent = create_consent_record(
                 language=item.language,
                 short_code=item.short_code,
+                patient_type=item.patient_type or "general",
+                age=item.age,
                 gestational_weeks=item.gestational_weeks,
                 explicit_consent_token=item.consent_token,
             )

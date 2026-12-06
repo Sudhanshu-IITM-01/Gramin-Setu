@@ -89,3 +89,59 @@ def test_seeded_case_3_low_asr_confidence_returns_moderate_and_icon_fallback() -
     assert result["requires_icon_fallback"] is True
     assert "ASR_LOW_CONFIDENCE_FALLBACK" in result["fired_rule_ids"]
     assert result["referral_target"] == "PHC"
+
+
+def test_seeded_case_4_elderly_respiratory_risk_returns_high_and_excludes_maternal_rules() -> None:
+    """Case 4: Non-pregnancy elderly respiratory case fires ICMR_RESPIRATORY_RISK and skips maternal rules."""
+    case = _case_by_name("elderly_respiratory_high_risk")
+    result = icmr_deterministic_triage_tool(
+        hb=case["hb"],
+        bp_systolic=case["bp_systolic"],
+        bp_diastolic=case["bp_diastolic"],
+        symptoms=case["symptoms"],
+        asr_confidence=case["asr_confidence"],
+        gestational_weeks=case["gestational_weeks"],
+        temp_c=case["temp_c"],
+        spo2=case["spo2"],
+        patient_type=case["patient_type"],
+        age=case["age"],
+    )
+
+    assert result["risk_level"] == "HIGH"
+    assert result["patient_type"] == "elderly"
+    assert result["mandatory_escalation"] is True
+    assert "ICMR_RESPIRATORY_RISK" in result["fired_rule_ids"]
+    assert "ICMR_PREECLAMPSIA_ALERT" not in result["fired_rule_ids"]
+    assert "ICMR_MATERNAL_HIGH_RISK_ANEMIA" not in result["fired_rule_ids"]
+
+
+def test_general_cardiac_and_dehydration_rules() -> None:
+    """Verify general ICMR_CARDIAC_RISK and ICMR_DEHYDRATION_RISK deterministic rules."""
+    cardiac = icmr_deterministic_triage_tool(
+        patient_type="general",
+        age=58,
+        bp_systolic=168,
+        bp_diastolic=96,
+        symptoms=["chest_pain"],
+    )
+    assert cardiac["risk_level"] == "HIGH"
+    assert "ICMR_CARDIAC_RISK" in cardiac["fired_rule_ids"]
+    assert "ICMR_PREECLAMPSIA_ALERT" not in cardiac["fired_rule_ids"]
+
+    dehydration_mod = icmr_deterministic_triage_tool(
+        patient_type="general",
+        bp_systolic=94,
+        bp_diastolic=62,
+        symptoms=["vomiting_diarrhea"],
+    )
+    assert dehydration_mod["risk_level"] == "MODERATE"
+    assert "ICMR_DEHYDRATION_RISK" in dehydration_mod["fired_rule_ids"]
+
+    dehydration_high = icmr_deterministic_triage_tool(
+        patient_type="general",
+        bp_systolic=84,
+        bp_diastolic=54,
+        symptoms=["vomiting_diarrhea"],
+    )
+    assert dehydration_high["risk_level"] == "HIGH"
+    assert "ICMR_DEHYDRATION_RISK" in dehydration_high["fired_rule_ids"]

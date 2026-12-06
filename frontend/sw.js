@@ -1,5 +1,5 @@
-const CACHE_NAME = "gramin-setu-v3";
-const CORE_ASSETS = ["/", "/index.html", "/app.js?v=3", "/styles.css", "/manifest.json"];
+const CACHE_NAME = "gramin-setu-v4";
+const CORE_ASSETS = ["/", "/index.html", "/app.js?v=4", "/styles.css", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

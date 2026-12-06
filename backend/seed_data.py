@@ -1,4 +1,4 @@
-"""Idempotent seeder for 3 synthetic Gramin-Setu benchmark cases."""
+"""Idempotent seeder for 4 synthetic Gramin-Setu benchmark cases (maternal + general)."""
 
 from __future__ import annotations
 
@@ -20,9 +20,11 @@ SEED_CASES: list[dict[str, Any]] = [
         "case_name": "normal_antenatal",
         "short_code": "401",
         "consent_token": "CONSENT-401-SEED",
-        "language": "hi",
+        "patient_type": "pregnancy",
+        "age": 24,
         "age_band": "20-29",
         "gestational_weeks": 22,
+        "language": "hi",
         "hb": 11.8,
         "bp_systolic": 116,
         "bp_diastolic": 74,
@@ -37,9 +39,11 @@ SEED_CASES: list[dict[str, Any]] = [
         "case_name": "high_risk_preeclampsia_anemia",
         "short_code": "402",
         "consent_token": "CONSENT-402-SEED",
-        "language": "te",
+        "patient_type": "pregnancy",
+        "age": 26,
         "age_band": "20-29",
         "gestational_weeks": 28,
+        "language": "te",
         "hb": 7.1,
         "bp_systolic": 155,
         "bp_diastolic": 95,
@@ -54,9 +58,11 @@ SEED_CASES: list[dict[str, Any]] = [
         "case_name": "low_asr_confidence_uncertain",
         "short_code": "403",
         "consent_token": "CONSENT-403-SEED",
-        "language": "or",
+        "patient_type": "pregnancy",
+        "age": 31,
         "age_band": "30-39",
         "gestational_weeks": 18,
+        "language": "or",
         "hb": 10.4,
         "bp_systolic": 128,
         "bp_diastolic": 82,
@@ -67,11 +73,30 @@ SEED_CASES: list[dict[str, Any]] = [
         "input_mode": "icon_buttons",
         "expected_risk": "MODERATE",
     },
+    {
+        "case_name": "elderly_respiratory_high_risk",
+        "short_code": "404",
+        "consent_token": "CONSENT-404-SEED",
+        "patient_type": "elderly",
+        "age": 68,
+        "age_band": "60+",
+        "gestational_weeks": None,
+        "language": "hi",
+        "hb": 12.1,
+        "bp_systolic": 134,
+        "bp_diastolic": 84,
+        "temp_c": 38.9,
+        "spo2": 90,
+        "symptoms": ["fever", "persistent_cough", "breathlessness"],
+        "asr_confidence": 0.90,
+        "input_mode": "voice",
+        "expected_risk": "HIGH",
+    },
 ]
 
 
 def seed_database(db_path: Path | str | None = None) -> list[dict[str, Any]]:
-    """Reset and insert the 3 synthetic cases into SQLite."""
+    """Reset and insert all 4 synthetic cases into SQLite."""
     init_db(db_path)
     seeded_summary: list[dict[str, Any]] = []
 
@@ -82,6 +107,8 @@ def seed_database(db_path: Path | str | None = None) -> list[dict[str, Any]]:
         consent = create_consent_record(
             language=case["language"],
             short_code=case["short_code"],
+            patient_type=case["patient_type"],
+            age=case["age"],
             age_band=case["age_band"],
             gestational_weeks=case["gestational_weeks"],
             explicit_consent_token=case["consent_token"],
@@ -98,6 +125,8 @@ def seed_database(db_path: Path | str | None = None) -> list[dict[str, Any]]:
                 symptoms=["fatigue"],
                 asr_confidence=0.89,
                 gestational_weeks=26,
+                patient_type="pregnancy",
+                age=26,
             )
             prior_ts = (datetime.now(timezone.utc) - timedelta(days=14)).replace(microsecond=0).isoformat()
             insert_vitals_record(
@@ -126,6 +155,8 @@ def seed_database(db_path: Path | str | None = None) -> list[dict[str, Any]]:
             gestational_weeks=case["gestational_weeks"],
             temp_c=case["temp_c"],
             spo2=case["spo2"],
+            patient_type=case["patient_type"],
+            age=case["age"],
         )
 
         vitals_id = insert_vitals_record(
@@ -171,7 +202,9 @@ def seed_database(db_path: Path | str | None = None) -> list[dict[str, Any]]:
             {
                 "case_name": case["case_name"],
                 "patient_token": patient_token,
+                "patient_type": case["patient_type"],
                 "risk_level": triage["risk_level"],
+                "fired_rule_ids": triage["fired_rule_ids"],
                 "sms_payload": sms["payload"],
                 "escalated": bool(esc),
             }
@@ -184,6 +217,7 @@ if __name__ == "__main__":
     results = seed_database()
     for row in results:
         print(
-            f"Seeded {row['case_name']} -> {row['patient_token']} | "
-            f"RISK={row['risk_level']} | ESCALATED={row['escalated']} | SMS={row['sms_payload']}"
+            f"Seeded {row['case_name']} ({row['patient_type']}) -> {row['patient_token']} | "
+            f"RISK={row['risk_level']} | RULES={','.join(row['fired_rule_ids'])} | "
+            f"ESCALATED={row['escalated']} | SMS={row['sms_payload']}"
         )

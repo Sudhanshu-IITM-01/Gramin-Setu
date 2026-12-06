@@ -71,6 +71,8 @@ def init_db(db_path: Path | str | None = None) -> None:
                 short_code TEXT NOT NULL,
                 masked_label TEXT NOT NULL,
                 abdm_hash TEXT,
+                patient_type TEXT NOT NULL DEFAULT 'pregnancy',
+                age INTEGER,
                 age_band TEXT DEFAULT '20-29',
                 gestational_weeks INTEGER,
                 language TEXT NOT NULL DEFAULT 'hi',
@@ -126,6 +128,12 @@ def init_db(db_path: Path | str | None = None) -> None:
             );
             """
         )
+        # Safe additive migrations for existing SQLite files
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(patients)").fetchall()}
+        if "patient_type" not in cols:
+            conn.execute("ALTER TABLE patients ADD COLUMN patient_type TEXT NOT NULL DEFAULT 'pregnancy'")
+        if "age" not in cols:
+            conn.execute("ALTER TABLE patients ADD COLUMN age INTEGER")
 
 
 def mask_pii_text(
@@ -182,6 +190,8 @@ def create_consent_record(
     language: str = "hi",
     short_code: str | None = None,
     raw_abdm_id: str | None = None,
+    patient_type: str = "pregnancy",
+    age: int | None = None,
     age_band: str = "20-29",
     gestational_weeks: int | None = None,
     explicit_consent_token: str | None = None,
@@ -189,6 +199,8 @@ def create_consent_record(
 ) -> dict[str, Any]:
     """Log verbal consent (timestamp + token) and initialize tokenized patient shell."""
     init_db(db_path)
+    norm_type = patient_type if patient_type in {"general", "pregnancy", "elderly"} else "general"
+    clean_gw = gestational_weeks if norm_type == "pregnancy" else None
     patient_token, code, masked_label, abdm_hash = tokenize_patient_identity(short_code, raw_abdm_id)
     consent_token = explicit_consent_token or f"CONSENT-{code}-{uuid.uuid4().hex[:6].upper()}"
     now = utc_now_iso()
@@ -205,10 +217,10 @@ def create_consent_record(
         conn.execute(
             """
             INSERT OR REPLACE INTO patients
-            (patient_token, short_code, masked_label, abdm_hash, age_band, gestational_weeks, language, consent_token, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (patient_token, short_code, masked_label, abdm_hash, patient_type, age, age_band, gestational_weeks, language, consent_token, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (patient_token, code, masked_label, abdm_hash, age_band, gestational_weeks, language, consent_token, now),
+            (patient_token, code, masked_label, abdm_hash, norm_type, age, age_band, clean_gw, language, consent_token, now),
         )
 
     return {
@@ -216,6 +228,9 @@ def create_consent_record(
         "patient_token": patient_token,
         "short_code": code,
         "masked_label": masked_label,
+        "patient_type": norm_type,
+        "age": age,
+        "gestational_weeks": clean_gw,
         "language": language,
         "granted_at": now,
         "status": "ACTIVE",

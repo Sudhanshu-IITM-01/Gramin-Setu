@@ -46,10 +46,13 @@ SYMPTOM_ABBREVIATIONS: dict[str, str] = {
     "dizziness": "DIZ",
     "fever": "FEV",
     "vomiting": "VOM",
+    "vomiting_diarrhea": "VDR",
+    "diarrhea": "DIA",
     "fatigue": "FTG",
     "persistent_cough": "CGH",
     "weakness": "WKN",
     "abdominal_pain": "ABD",
+    "joint_pain": "JNT",
     "headache": "HED",
 }
 
@@ -82,8 +85,13 @@ def _deterministic_regex_extract(masked_text: str) -> dict[str, Any]:
         "dizziness": ["dizziness", "dizzy", "chakkar"],
         "fever": ["fever", "bukhar"],
         "bleeding": ["bleeding", "khoon"],
-        "vomiting": ["vomiting", "ulti"],
-        "breathlessness": ["breathless", "saans"],
+        "vomiting_diarrhea": ["vomiting", "diarrhea", "loose motion", "dast", "ulti"],
+        "chest_pain": ["chest pain", "seene me dard"],
+        "persistent_cough": ["persistent cough", "khansi", "cough"],
+        "abdominal_pain": ["abdominal pain", "stomach pain", "pet dard"],
+        "joint_pain": ["joint pain", "jodo me dard"],
+        "fatigue": ["fatigue", "weakness", "kamzori"],
+        "breathlessness": ["breathless", "shortness of breath", "saans"],
     }
     lower = masked_text.lower()
     found_symptoms = [

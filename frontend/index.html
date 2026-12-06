@@ -129,10 +129,24 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Patient Type</label>
+            <select id="patientTypeSelect"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-teal-500 outline-none font-medium">
+              <option value="general">General Adult</option>
+              <option value="pregnancy">Pregnancy-Related</option>
+              <option value="elderly">Elderly (60+ yrs)</option>
+            </select>
+          </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">Short Case Code</label>
             <input id="shortCodeInput" type="text" placeholder="e.g. 405" value="405"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-teal-500 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Age (yrs)</label>
+            <input id="patientAgeInput" type="number" min="0" max="120" placeholder="32" value="32"
               class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-teal-500 outline-none" />
           </div>
           <div>
@@ -145,10 +159,10 @@
             <input id="rawAbdmInput" type="text" placeholder="XX-XXXX-XXXX-XXXX"
               class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-teal-500 outline-none" />
           </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Gestational Weeks</label>
+          <div id="gestationalWeeksWrapper" class="hidden">
+            <label class="block text-xs font-semibold text-teal-800 mb-1">Gestational Weeks</label>
             <input id="gestationalWeeksInput" type="number" min="1" max="42" placeholder="28" value="28"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-teal-500 outline-none" />
+              class="w-full px-3 py-2 rounded-lg border border-teal-300 bg-teal-50/40 text-sm focus:ring-2 focus:ring-teal-500 outline-none" />
           </div>
         </div>
 
@@ -326,27 +340,56 @@
               </div>
             </div>
 
-            <div>
-              <span class="block text-xs font-semibold text-slate-700 mb-1.5">Active Symptom Flags</span>
-              <div id="symptomChipGrid" class="flex flex-wrap gap-2">
-                <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
-                  <input type="checkbox" value="severe_headache" class="symptom-cb accent-teal-700" /> Severe Headache
-                </label>
-                <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
-                  <input type="checkbox" value="blurred_vision" class="symptom-cb accent-teal-700" /> Blurred Vision
-                </label>
-                <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
-                  <input type="checkbox" value="pedal_edema" class="symptom-cb accent-teal-700" /> Pedal Edema
-                </label>
-                <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
-                  <input type="checkbox" value="dizziness" class="symptom-cb accent-teal-700" /> Dizziness
-                </label>
-                <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
-                  <input type="checkbox" value="bleeding" class="symptom-cb accent-teal-700" /> Bleeding
-                </label>
-                <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
-                  <input type="checkbox" value="fever" class="symptom-cb accent-teal-700" /> Fever
-                </label>
+            <div class="space-y-3">
+              <div>
+                <span class="block text-xs font-semibold text-slate-700 mb-1.5">General Symptoms</span>
+                <div id="symptomChipGrid" class="flex flex-wrap gap-2">
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="fever" class="symptom-cb accent-teal-700" /> Fever
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="persistent_cough" class="symptom-cb accent-teal-700" /> Persistent Cough
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="breathlessness" class="symptom-cb accent-teal-700" /> Shortness of Breath
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="chest_pain" class="symptom-cb accent-teal-700" /> Chest Pain
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="vomiting_diarrhea" class="symptom-cb accent-teal-700" /> Vomiting / Diarrhea
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="abdominal_pain" class="symptom-cb accent-teal-700" /> Abdominal Pain
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="joint_pain" class="symptom-cb accent-teal-700" /> Joint Pain
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="fatigue" class="symptom-cb accent-teal-700" /> Fatigue / Weakness
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="dizziness" class="symptom-cb accent-teal-700" /> Dizziness
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="severe_headache" class="symptom-cb accent-teal-700" /> Severe Headache
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-slate-300 text-xs flex items-center gap-1.5 cursor-pointer bg-slate-50">
+                    <input type="checkbox" value="bleeding" class="symptom-cb accent-teal-700" /> Bleeding
+                  </label>
+                </div>
+              </div>
+
+              <div id="maternalSymptomsGroup" class="hidden rounded-xl bg-teal-50/60 border border-teal-200 p-2.5">
+                <span class="block text-[11px] font-bold uppercase tracking-wider text-teal-800 mb-1.5">Maternal-Specific Symptoms</span>
+                <div class="flex flex-wrap gap-2">
+                  <label class="px-2.5 py-1 rounded-full border border-teal-300 text-xs flex items-center gap-1.5 cursor-pointer bg-white">
+                    <input type="checkbox" value="blurred_vision" class="symptom-cb maternal-symptom-cb accent-teal-700" /> Blurred Vision
+                  </label>
+                  <label class="px-2.5 py-1 rounded-full border border-teal-300 text-xs flex items-center gap-1.5 cursor-pointer bg-white">
+                    <input type="checkbox" value="pedal_edema" class="symptom-cb maternal-symptom-cb accent-teal-700" /> Pedal Edema (Swelling)
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -603,6 +646,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

@@ -167,7 +167,7 @@ def test_vercel_db_path_and_cold_start_auto_seed(tmp_path: Path, monkeypatch: py
 
     with models.get_connection(cold_db) as conn:
         count = conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0]
-    assert count == 3
+    assert count == 4
 
 
 def test_dynamic_low_risk_triage_and_vitals_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

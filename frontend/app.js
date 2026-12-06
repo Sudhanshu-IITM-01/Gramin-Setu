@@ -68,6 +68,7 @@ const I18N = {
 
 const state = {
   lang: "en",
+  patientType: "general",
   offlineMode: false,
   consentToken: null,
   patientToken: null,
@@ -349,12 +350,38 @@ const SYMPTOM_ABBR_CLIENT = {
   dizziness: "DIZ",
   fever: "FEV",
   vomiting: "VOM",
+  vomiting_diarrhea: "VDR",
+  diarrhea: "DIA",
   fatigue: "FTG",
   persistent_cough: "CGH",
   weakness: "WKN",
   abdominal_pain: "ABD",
+  joint_pain: "JNT",
   headache: "HED",
 };
+
+function applyPatientTypeUI(patientType) {
+  const norm = ["general", "pregnancy", "elderly"].includes(patientType) ? patientType : "general";
+  state.patientType = norm;
+  const selectEl = document.getElementById("patientTypeSelect");
+  if (selectEl && selectEl.value !== norm) selectEl.value = norm;
+
+  const isPregnancy = norm === "pregnancy";
+  const gwWrap = document.getElementById("gestationalWeeksWrapper");
+  const maternalGroup = document.getElementById("maternalSymptomsGroup");
+  if (gwWrap) gwWrap.classList.toggle("hidden", !isPregnancy);
+  if (maternalGroup) maternalGroup.classList.toggle("hidden", !isPregnancy);
+
+  if (!isPregnancy) {
+    document.querySelectorAll(".maternal-symptom-cb").forEach((cb) => {
+      cb.checked = false;
+    });
+  }
+  const ageEl = document.getElementById("patientAgeInput");
+  if (ageEl && norm === "elderly" && (parseInt(ageEl.value, 10) || 0) < 60) {
+    ageEl.value = "68";
+  }
+}
 
 function abbreviateSymptomClient(sym) {
   const norm = String(sym || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
@@ -480,7 +507,13 @@ async function handleGrantConsent() {
   const shortCode = document.getElementById("shortCodeInput").value.trim() || "405";
   const rawName = document.getElementById("rawNameInput").value.trim();
   const rawAbdm = document.getElementById("rawAbdmInput").value.trim();
-  const gw = parseInt(document.getElementById("gestationalWeeksInput").value, 10) || null;
+  const patientType = document.getElementById("patientTypeSelect").value || "general";
+  const ageVal = parseInt(document.getElementById("patientAgeInput").value, 10);
+  const age = Number.isNaN(ageVal) ? null : ageVal;
+  const gw =
+    patientType === "pregnancy"
+      ? parseInt(document.getElementById("gestationalWeeksInput").value, 10) || null
+      : null;
 
   if (state.offlineMode) {
     state.consentToken = `CONSENT-${shortCode}-OFFLINE-${Date.now().toString().slice(-4)}`;
@@ -501,6 +534,9 @@ async function handleGrantConsent() {
         short_code: shortCode,
         raw_name: rawName || null,
         raw_abdm_id: rawAbdm || null,
+        patient_type: patientType,
+        age,
+        age_band: age !== null && age >= 60 ? "60+" : "20-49",
         gestational_weeks: gw,
       }),
     });
@@ -618,6 +654,7 @@ async function processMcpImage(file) {
       if (extracted.bp_systolic) document.getElementById("bpSysInput").value = extracted.bp_systolic;
       if (extracted.bp_diastolic) document.getElementById("bpDiaInput").value = extracted.bp_diastolic;
       if (extracted.gestational_weeks) {
+        applyPatientTypeUI("pregnancy");
         document.getElementById("gestationalWeeksInput").value = extracted.gestational_weeks;
       }
       if (Array.isArray(extracted.symptoms)) syncSymptomsToUi(extracted.symptoms);
@@ -832,7 +869,13 @@ async function handleSubmitTriage() {
     const diaVal = parseInt(document.getElementById("bpDiaInput").value, 10);
     const tempVal = parseFloat(document.getElementById("tempInput").value);
     const spo2Val = parseInt(document.getElementById("spo2Input").value, 10);
-    const gwVal = parseInt(document.getElementById("gestationalWeeksInput").value, 10) || null;
+    const patientType = document.getElementById("patientTypeSelect").value || "general";
+    const ageVal = parseInt(document.getElementById("patientAgeInput").value, 10);
+    const age = Number.isNaN(ageVal) ? null : ageVal;
+    const gwVal =
+      patientType === "pregnancy"
+        ? parseInt(document.getElementById("gestationalWeeksInput").value, 10) || null
+        : null;
     const symptoms = collectSelectedSymptoms();
     const shortCode = document.getElementById("shortCodeInput").value.trim() || "405";
 
@@ -849,6 +892,8 @@ async function handleSubmitTriage() {
             short_code: shortCode,
             raw_name: document.getElementById("rawNameInput").value.trim() || null,
             raw_abdm_id: document.getElementById("rawAbdmInput").value.trim() || null,
+            patient_type: patientType,
+            age,
             gestational_weeks: gwVal,
           }),
         });
@@ -863,6 +908,8 @@ async function handleSubmitTriage() {
 
     const payload = {
       consent_token: state.consentToken,
+      patient_type: patientType,
+      age,
       hb: Number.isNaN(hbVal) ? null : hbVal,
       bp_systolic: Number.isNaN(sysVal) ? null : sysVal,
       bp_diastolic: Number.isNaN(diaVal) ? null : diaVal,
@@ -913,22 +960,41 @@ async function handleSubmitTriage() {
 
 async function queueOfflineAssessment(payload, shortCode) {
   const syms = payload.symptoms || [];
-  const hasHighDangerSym = syms.some((s) => HIGH_DANGER_SYMPTOMS_CLIENT.has(s));
+  const pType = payload.patient_type || "general";
+  const hasHighDangerSym =
+    pType === "pregnancy"
+      ? syms.some((s) => HIGH_DANGER_SYMPTOMS_CLIENT.has(s))
+      : syms.some((s) => ["bleeding", "convulsions", "seizures", "unconscious", "breathlessness"].includes(s));
   const hasPreeclampsiaSign = syms.some((s) =>
     ["severe_headache", "blurred_vision", "pedal_edema", "swelling", "convulsions"].includes(s)
   );
+  const hasFever = syms.includes("fever") || (payload.temp_c !== null && payload.temp_c >= 38.0);
+  const hasRespRisk = pType !== "pregnancy" && hasFever && payload.spo2 !== null && payload.spo2 < 94 && syms.includes("persistent_cough");
+  const hasCardiacRisk =
+    pType !== "pregnancy" &&
+    syms.includes("chest_pain") &&
+    ((payload.bp_systolic !== null && payload.bp_systolic > 160) || (payload.age !== null && payload.age > 50) || pType === "elderly");
+  const hasGiLoss = syms.some((s) => ["vomiting_diarrhea", "vomiting", "diarrhea"].includes(s));
+  const hasSevereDehydration =
+    pType !== "pregnancy" && hasGiLoss && ((payload.bp_systolic !== null && payload.bp_systolic < 90) || (payload.bp_diastolic !== null && payload.bp_diastolic < 60));
+  const hasModDehydration =
+    pType !== "pregnancy" && !hasSevereDehydration && hasGiLoss && ((payload.bp_systolic !== null && payload.bp_systolic < 100) || (payload.bp_diastolic !== null && payload.bp_diastolic < 65));
+
   const isHigh =
-    (payload.hb !== null && (payload.hb < 7.0 || (payload.hb <= 7.5 && (payload.gestational_weeks || (payload.bp_systolic >= 140))))) ||
+    (payload.hb !== null && (payload.hb < 7.0 || (pType === "pregnancy" && payload.hb <= 7.5 && (payload.gestational_weeks || (payload.bp_systolic >= 140))))) ||
     (payload.bp_systolic >= 160 || payload.bp_diastolic >= 110) ||
-    (payload.bp_systolic >= 155 || payload.bp_diastolic >= 95) ||
-    ((payload.bp_systolic >= 140 || payload.bp_diastolic >= 90) && hasPreeclampsiaSign) ||
+    (pType === "pregnancy" && ((payload.bp_systolic >= 155 || payload.bp_diastolic >= 95) || ((payload.bp_systolic >= 140 || payload.bp_diastolic >= 90) && hasPreeclampsiaSign))) ||
     hasHighDangerSym ||
+    hasRespRisk ||
+    hasCardiacRisk ||
+    hasSevereDehydration ||
     (payload.spo2 !== null && payload.spo2 < 92) ||
     (payload.temp_c !== null && payload.temp_c >= 39.0);
 
   const isModerate =
     !isHigh &&
     (payload.asr_confidence < 0.75 ||
+      hasModDehydration ||
       (payload.hb !== null && payload.hb < 11.0) ||
       (payload.bp_systolic >= 140 || payload.bp_diastolic >= 90) ||
       (payload.temp_c !== null && payload.temp_c >= 38.0) ||
@@ -1372,7 +1438,7 @@ async function loadDoctorDashboard(preferredPatientToken = null, preferredEscala
               <div>
                 <div class="text-xs font-bold text-slate-900">${p.patient_token} · ${p.masked_label}</div>
                 <div class="text-[11px] text-slate-500">
-                  Lang: ${(p.language || "hi").toUpperCase()} · ${lv ? `HB ${lv.hb ?? "NA"} | BP ${lv.bp_systolic ?? "NA"}/${lv.bp_diastolic ?? "NA"}` : "No vitals"}
+                  ${p.patient_type === "elderly" ? "Elderly" : p.patient_type === "pregnancy" ? "Pregnancy" : "General"} · Lang: ${(p.language || "hi").toUpperCase()} · ${lv ? `HB ${lv.hb ?? "NA"} | BP ${lv.bp_systolic ?? "NA"}/${lv.bp_diastolic ?? "NA"}` : "No vitals"}
                 </div>
               </div>
               <span class="px-2 py-0.5 rounded-full text-[11px] font-bold risk-badge-${risk}">${risk}</span>
@@ -1454,8 +1520,17 @@ async function loadPatientTimeline(patientToken, escalationId = null) {
         ? "px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300"
         : "px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300";
 
-    document.getElementById("tlMetaSubtitle").textContent =
-      `${data.patient.masked_label} · Gestation: ${data.patient.gestational_weeks || "NA"} wks · Consent Token: ${data.patient.consent_token}`;
+    const pType = data.patient.patient_type || "general";
+    const typeLabel =
+      pType === "pregnancy" ? "Pregnancy-Related" : pType === "elderly" ? "Elderly" : "General Adult";
+    const metaParts = [data.patient.masked_label, `Type: ${typeLabel}`];
+    if (pType === "pregnancy" && data.patient.gestational_weeks) {
+      metaParts.push(`Gestation: ${data.patient.gestational_weeks} wks`);
+    } else if (data.patient.age) {
+      metaParts.push(`Age: ${data.patient.age} yrs`);
+    }
+    metaParts.push(`Consent Token: ${data.patient.consent_token}`);
+    document.getElementById("tlMetaSubtitle").textContent = metaParts.join(" · ");
 
     document.getElementById("tlReferralTarget").textContent = latest
       ? `${latest.referral_target} — ${latest.guidance_summary}`
@@ -1645,6 +1720,7 @@ async function triggerHighRiskDrill() {
   await checkBackendHealth();
 
   const shortCode = "408";
+  applyPatientTypeUI("pregnancy");
   document.getElementById("shortCodeInput").value = shortCode;
   document.getElementById("verbalConsentCheckbox").checked = true;
 
@@ -1656,6 +1732,7 @@ async function triggerHighRiskDrill() {
         verbal_confirmed: true,
         language: state.lang,
         short_code: shortCode,
+        patient_type: "pregnancy",
         gestational_weeks: 30,
       }),
     });
@@ -1674,6 +1751,7 @@ async function triggerHighRiskDrill() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         consent_token: state.consentToken,
+        patient_type: "pregnancy",
         hb: 6.8,
         bp_systolic: 162,
         bp_diastolic: 102,
@@ -1738,6 +1816,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("syncQueueBtn").addEventListener("click", handleSyncQueue);
+  document.getElementById("patientTypeSelect").addEventListener("change", (e) => {
+    applyPatientTypeUI(e.target.value);
+  });
   document.getElementById("grantConsentBtn").addEventListener("click", handleGrantConsent);
   document.getElementById("revokePurgeBtn").addEventListener("click", handleRevokePurge);
 
@@ -1831,6 +1912,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("drillHighRiskBtn").addEventListener("click", triggerHighRiskDrill);
 
   applyLanguage("en");
+  applyPatientTypeUI("general");
   updateAsrConfidenceUI(0.92);
   validateVitalsForm();
   refreshOfflineQueueCount();
