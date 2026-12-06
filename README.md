@@ -161,7 +161,8 @@ Open **`http://127.0.0.1:8000`** in your browser.
 
 ## Known Limitations
 
-On Vercel, SQLite data in /tmp is not persistent across cold starts — this is acceptable for demo purposes since data is auto-reseeded on startup, but any judge-added data during live testing will not survive a cold start. For a persistent demo, consider running locally or using a hosted DB (e.g. Supabase free tier) instead.
+- On Vercel, SQLite data in /tmp is not persistent across cold starts — this is acceptable for demo purposes since data is auto-reseeded on startup, but any judge-added data during live testing will not survive a cold start. For a persistent demo, consider running locally or using a hosted DB (e.g. Supabase free tier) instead.
+- TTS voice availability for Telugu/Odia depends on the user's device/browser having those voice packs installed; text-based UI and prompts work in all 4 languages regardless. A production version would use a cloud TTS service (e.g. Google Cloud TTS) to guarantee voice support across all languages.
 
 ## Honest Limitations & Remaining TODOs
 

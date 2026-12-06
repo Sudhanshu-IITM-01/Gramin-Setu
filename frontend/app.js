@@ -198,9 +198,43 @@ function showToast(message, variant = "info") {
   el.classList.remove("hidden");
 }
 
+function checkTtsVoiceAvailability(lang = state.lang) {
+  if (!("speechSynthesis" in window)) {
+    return { checked: true, available: false, targetLang: lang };
+  }
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) {
+    return { checked: false, available: true, targetLang: lang };
+  }
+  const speechTag = (I18N[lang] && I18N[lang].speechLang) || "en-IN";
+  const langPrefix = speechTag.split("-")[0].toLowerCase();
+  const available = voices.some((v) => {
+    const vLang = (v.lang || "").toLowerCase();
+    return (
+      vLang === speechTag.toLowerCase() ||
+      vLang.startsWith(`${langPrefix}-`) ||
+      vLang === langPrefix
+    );
+  });
+  return { checked: true, available, targetLang: speechTag };
+}
+
+function updateTtsVoiceNotice() {
+  const status = checkTtsVoiceAvailability(state.lang);
+  const msg = "Voice audio not available for this language on this device — text prompts still work.";
+  const showWarning = status.checked && !status.available;
+  ["headerTtsNotice", "ivrTtsNotice"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = showWarning ? msg : "";
+    el.classList.toggle("hidden", !showWarning);
+  });
+}
+
 function speakText(text, langCode = null) {
   if (!("speechSynthesis" in window) || !text) return;
   try {
+    updateTtsVoiceNotice();
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = langCode || (I18N[state.lang] && I18N[state.lang].speechLang) || "en-IN";
@@ -224,6 +258,7 @@ function applyLanguage(lang) {
       ? "lang-btn px-2.5 py-1 text-xs font-bold rounded-md bg-white text-teal-900"
       : "lang-btn px-2.5 py-1 text-xs font-bold rounded-md text-teal-100 hover:bg-teal-700";
   });
+  updateTtsVoiceNotice();
 }
 
 function setTab(tabId) {
@@ -1191,6 +1226,10 @@ async function sendIvrDtmf(digit) {
 }
 
 function resetIvrCall() {
+  // Interrupt any active TTS utterance immediately before resetting call state
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
   state.ivr = { active: false, busy: false, step: 0, answers: {}, history: [] };
   document.getElementById("ivrCompletionBox").classList.add("hidden");
   document.getElementById("ivrStatusLine").textContent = "IDLE — READY";
@@ -1762,6 +1801,14 @@ document.addEventListener("DOMContentLoaded", () => {
   // View 2 IVR & SMS
   document.getElementById("startIvrCallBtn").addEventListener("click", startIvrCall);
   document.getElementById("resetIvrCallBtn").addEventListener("click", resetIvrCall);
+  document.getElementById("ivrTtsToggle").addEventListener("change", (e) => {
+    if (!e.target.checked && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  });
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.addEventListener("voiceschanged", updateTtsVoiceNotice);
+  }
   document.getElementById("refreshSmsBtn").addEventListener("click", loadSmsPackets);
   document.getElementById("clearLocalSmsBtn").addEventListener("click", async () => {
     await clearOfflineQueue();
