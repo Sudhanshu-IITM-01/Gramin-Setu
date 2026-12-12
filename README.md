@@ -1,177 +1,1407 @@
 # Gramin-Setu (ग्रामीण-सेतु)
 
-> **Code Relay 5.0 — IIT Bhubaneswar (Web2 Track: AI for Bharat — Healthcare, Education & Rural Livelihoods)**
+### AI for Bharat — Offline-First Rural Healthcare Access, Triage and Escalation Platform
 
-**Gramin-Setu is a general rural health triage and escalation platform, with maternal health as a flagship demonstrated use-case due to its outsized impact on rural health outcomes in India. The architecture supports any symptom-and-vitals-based deterministic triage workflow.**
+**Code Relay 5.0 — IIT Bhubaneswar | Web2 Track: AI for Bharat — Healthcare, Education & Rural Livelihoods**
 
-An offline-first, voice-assisted rural primary-care triage PWA unifying **5 mechanisms** in a zero-build-step web app:
-1. **ASHA Sahayak** — Assisted intake with MCP card/prescription OCR (`Tesseract.js` + `pytesseract`) and multilingual speech input (`EN`/`HI`/`TE`/`OR`, zero typing for the patient).
-2. **Vani-Swasthya** — Feature-phone missed-call IVR simulator using DTMF keypad (`1 = Yes`, `2 = No`).
-3. **Niramaya Offline EHR** — Offline-first IndexedDB + `localStorage` queue that auto-compresses vitals into `<160`-char SMS packets (e.g., `GS|ID:402|HB:7.1|BP:155/95|RISK:HIGH`).
-4. **Copi-style Timeline** — Longitudinal tokenized patient timeline + automated 24-hour follow-up scheduler.
-5. **Sehat-Setu Triage** — Two-sided handover: local-language referral guidance for the patient/ASHA and a 1-page clinical handover + escalation queue for the PHC Doctor.
+> **Bridging rural communities, ASHA workers, basic-phone households and primary healthcare centres.**
 
----
+Gramin-Setu is an offline-first, multilingual rural healthcare access and triage platform designed to improve communication between rural patients and India's primary healthcare infrastructure.
 
-## Hard Clinical & Privacy Guarantees
+The platform combines assisted healthcare intake, voice-based interaction, feature-phone IVR, offline electronic health records, deterministic health-risk flagging and human-doctor escalation.
 
-- **Zero LLM Diagnosis**: All `LOW` / `MODERATE` / `HIGH` risk scoring is computed exclusively by `backend/triage_engine.py` (`icmr_deterministic_triage_tool`) using deterministic ICMR thresholds (`if/else`), never by an LLM.
-- **Constrained LLM Scope**: Groq (`llama-3.1-8b-instant`) is used **only** for structured JSON extraction from masked OCR/speech text and translation of already-triaged output (with automatic deterministic regex fallback if `GROQ_API_KEY` is unset).
-- **Consent-Before-Capture & PII Masking**: Verbal consent (`timestamp + consent_token`) must be logged before any clinical data is persisted (`403` enforced otherwise). Raw names, ABDM IDs, Aadhaar patterns, and phone numbers are masked (`mask_pii_text`) before any LLM call and excluded from SQLite (`patients` stores tokenized `GS-XXX` IDs + SHA-256 hash prefix only).
-- **Real PII Purge**: Clicking **Revoke Consent & Purge PII** executes SQL `DELETE` across `escalations`, `sms_packets`, `vitals`, `patients`, and `consent_log`.
+Maternal healthcare is a flagship demonstrated use case, but the architecture supports general symptom-and-vitals-based healthcare workflows.
+
+**Core principle: No automated diagnosis. No unnecessary barriers. Human healthcare professionals remain responsible for clinical decisions.**
 
 ---
 
-## Architecture
+# 1. Project Overview
+
+Accessing healthcare in rural India involves several challenges:
+
+- Limited or unreliable internet connectivity.
+- Low digital and reading literacy.
+- Language barriers.
+- Limited smartphone availability.
+- Difficulty communicating symptoms.
+- Lack of structured health records.
+- Delays in connecting patients with healthcare professionals.
+- Limited access to regular follow-up.
+
+Gramin-Setu addresses these challenges through a unified healthcare communication ecosystem.
+
+The platform is designed around three primary user groups:
+
+| User | Primary need |
+|---|---|
+| Patients | Accessible healthcare interaction without complicated forms |
+| ASHA workers | Assisted patient intake, health information capture and follow-up |
+| PHC doctors | Structured clinical handovers and escalation management |
+
+The system also supports households using basic feature phones through its IVR and SMS communication layer.
+
+## Vision
+
+Build an accessible and reliable digital healthcare bridge that connects every rural household to primary healthcare services, irrespective of literacy, language, device capability or network availability.
+
+## Mission
+
+1. Make healthcare interaction accessible through voice and visual interfaces.
+2. Enable ASHA workers to assist patients digitally.
+3. Support basic-phone households through IVR and SMS.
+4. Improve communication between patients and PHC doctors.
+5. Provide offline-first health information capture.
+6. Identify predefined warning signs using transparent rules.
+7. Escalate concerning cases to qualified healthcare professionals.
+8. Protect patient information through consent-based workflows.
+
+---
+
+# 2. Product Ecosystem — Five Core Mechanisms
+
+Gramin-Setu brings together five interconnected mechanisms.
+
+## 2.1 ASHA Sahayak — Assisted Healthcare Intake
+
+**Primary users:** ASHA workers and assisted patients.
+
+ASHA Sahayak is the field-level interface for collecting patient information and facilitating healthcare communication.
+
+### Features
+
+- Patient registration and consent management.
+- Tokenized patient identification.
+- Verbal consent recording.
+- Multilingual speech input.
+- Zero-typing symptom reporting.
+- Visual symptom selection.
+- MCP health card and prescription OCR.
+- Blood pressure and other vitals entry.
+- Structured health information extraction.
+- Deterministic risk flagging.
+- Patient history and referral information.
+- Offline message queueing.
+
+### OCR workflow
+
+The system supports:
+
+- Browser-side OCR using Tesseract.js.
+- Optional server-side OCR using pytesseract.
+- Structured extraction of available health information.
+- PII masking before external language-model processing.
+
+The OCR functionality is intended to reduce manual data entry, not replace verification of medical measurements.
+
+## 2.2 Vani-Swasthya — IVR and SMS Healthcare Access
+
+**Primary users:** Rural households using basic feature phones.
+
+Vani-Swasthya extends Gramin-Setu to households without smartphones.
+
+### Features
+
+- Missed-call IVR simulation.
+- DTMF keypad navigation.
+- Voice-guided healthcare interaction.
+- Basic-phone symptom reporting.
+- SMS-based information exchange.
+- Compressed healthcare messages.
+- Low-bandwidth communication.
+- Regional-language voice prompts.
+
+### Example IVR navigation
+
+| Key | Action |
+|---|---|
+| 1 | Yes |
+| 2 | No |
+| 3 | General healthcare information |
+| 0 | Return to previous menu |
+
+The prototype demonstrates keypad interaction and IVR workflows. Actual telecom integration is a future extension.
+
+## 2.3 Niramaya Offline EHR — Offline Health Records
+
+Niramaya is the offline-first health information and synchronization mechanism.
+
+### Features
+
+- Tokenized patient records.
+- IndexedDB-based offline storage.
+- localStorage-based prototype queueing.
+- Vitals compression.
+- SMS fallback generation.
+- Pending synchronization queue.
+- Offline status monitoring.
+- Health information history.
+
+### Example compressed SMS
+
+```text
+GS|ID:402|HB:7.1|BP:155/95|RISK:HIGH
+```
+
+The SMS encoder is designed around compact payloads under 160 characters.
+
+The payload format is a prototype communication format, not a complete secure clinical messaging protocol.
+
+## 2.4 Copi-Style Timeline — Longitudinal Patient History
+
+This mechanism maintains a structured history of patient interactions.
+
+### Features
+
+- Tokenized patient timeline.
+- Previous measurements.
+- Historical risk flags.
+- Healthcare follow-up records.
+- Appointment information.
+- 24-hour follow-up scheduling workflow.
+- Patient history visibility for authorized healthcare professionals.
+
+The objective is to make relevant patient history available during subsequent healthcare interactions.
+
+## 2.5 Sehat-Setu — Deterministic Triage and Human Handover
+
+Sehat-Setu connects patient-side healthcare information with the PHC doctor workflow.
+
+### Patient / ASHA side
+
+- Local-language referral guidance.
+- Symptom and vitals summary.
+- Risk category.
+- Explanation of the rule that fired.
+- Emergency escalation guidance.
+
+### PHC doctor side
+
+- Escalation queue.
+- HIGH and MODERATE risk cases.
+- One-page clinical handover.
+- Patient timeline.
+- Structured health information.
+- Follow-up actions.
+- Doctor acceptance workflow.
+
+**Human handover is mandatory for high-risk cases.** The system does not independently diagnose, prescribe or replace clinical assessment.
+
+---
+
+# 3. Three Core Product Surfaces
+
+The five mechanisms are exposed through three primary product surfaces.
+
+| Product surface | Main users | Purpose |
+|---|---|---|
+| Gramin-Setu | Patients and ASHA workers | Healthcare intake and assisted patient interaction |
+| Vani-Swasthya | Basic-phone households | IVR and SMS access |
+| Sahari-Setu / Sehat-Setu | PHC doctors | Clinical review and escalation dashboard |
+
+The doctor-side interface is referred to as Sehat-Setu in the original implementation and Sahari-Setu in the redesigned interface concept.
+
+---
+
+# 4. Redesigned Gramin-Setu Patient Web Application
+
+The redesigned patient interface introduces a dedicated, accessible healthcare experience while retaining the original ecosystem's offline-first principles.
+
+### Design objectives
+
+- Formal healthcare-oriented visual identity.
+- Minimal and understandable navigation.
+- Voice and picture-based interaction.
+- Accessibility for non-literate users.
+- Large touch-friendly controls.
+- Responsive desktop and mobile layouts.
+- Multilingual navigation.
+- Dark-mode support.
+- Clear HIGH / MEDIUM / LOW risk labels.
+
+### Visual design system
+
+| Element | Design |
+|---|---|
+| Primary green | `#1F6B3A` |
+| Saffron accent | `#E8801A` |
+| Background | `#FFF8EC` |
+| Card background | `#FFFFFF` |
+| Border | `#E4DFD2` |
+| Typography | Clean, readable sans-serif |
+| Cards | 16px rounded corners |
+| Button height | Minimum 48px |
+| Body text | Minimum 16px |
+
+The visual language should be formal and institutional, using professional typography, a consistent wordmark and simple line icons rather than cartoon illustrations.
+
+## 4.1 Login and Sign Up
+
+- Log in and sign-up tabs.
+- Synthetic identity verification flow.
+- Twelve-digit Aadhaar field demonstration.
+- Required consent checkbox.
+- Six-digit demo OTP.
+- Masked patient token generation.
+- No persistent storage of raw Aadhaar numbers.
+
+**Prototype OTP:** `123456`
+
+**Important:** Real Aadhaar e-KYC requires UIDAI-authorized access. ABHA/ABDM integration is the recommended healthcare identity route.
+
+## 4.2 Home Dashboard
+
+Primary shortcuts:
+
+- Start a Health Scan.
+- Book a Doctor.
+- Emergency Help.
+
+Additional sections:
+
+- Upcoming appointment.
+- Sample ANC visit reminder.
+- Healthcare accessibility information.
+- Offline communication information.
+
+## 4.3 Health Scan
+
+Patients can select eight predefined symptom categories:
+
+1. Bad headache or blurry sight.
+2. Bleeding.
+3. Hard to breathe.
+4. Chest pain.
+5. Swollen feet or face.
+6. Fever.
+7. Cough over two weeks.
+8. Dizzy or weak.
+
+Optional measurements:
+
+- Blood pressure.
+- Temperature in Celsius.
+
+Additional functionality:
+
+- Speech recognition.
+- English, Hindi and Odia keyword matching.
+- Confidence threshold of 0.75.
+- Visual input fallback.
+- Simulated on-device health-card OCR.
+- Deterministic risk flagging.
+- Compressed SMS generation.
+
+Low-confidence speech must not automatically populate symptoms.
+
+## 4.4 Health Scan Results
+
+The result displays:
+
+- HIGH, MEDIUM or LOW risk.
+- The exact rule that fired.
+- A clear explanation.
+- Doctor-review guidance.
+- Appropriate next actions.
+- Compressed SMS packet.
+- Health-record entry.
+
+The system communicates that the result comes from fixed rules, not an AI diagnosis.
+
+## 4.5 Doctor Appointment
+
+- Synthetic doctor directory.
+- General medicine.
+- Women's health.
+- Child health.
+- Video call.
+- Phone call.
+- Visit PHC.
+- With my ASHA.
+- Date and time selection.
+- Booking code.
+- SMS confirmation simulation.
+
+## 4.6 Mother and Child
+
+- Pregnancy check-up tracking.
+- ANC visit reminders.
+- Baby vaccination schedule.
+- Voice and SMS reminder concepts.
+- Maternal warning-sign information.
+
+## 4.7 Medicines
+
+- Daily medicine schedule.
+- Browser text-to-speech.
+- Medicine instructions.
+- Reminder-call preference controls.
+
+## 4.8 Health Records
+
+- Token-linked scan history.
+- Risk category.
+- Fired rule.
+- Previous health measurements.
+- Sample ANC records.
+- Patient record visibility information.
+
+## 4.9 Emergency
+
+- Ambulance 108 telephone link.
+- Emergency 112 telephone link.
+- Sample nearby healthcare centres.
+- ASHA assistance request.
+- Offline message queueing.
+
+## 4.10 Privacy and Consent
+
+- Share risk information with doctor.
+- Allow ASHA assistance.
+- Anonymous research consent.
+- Patient data visibility information.
+- In-page data deletion confirmation.
+
+---
+
+# 5. System Architecture
+
+Gramin-Setu follows a layered architecture combining client applications, edge intelligence, backend services and structured storage.
+
+## 5.1 High-Level Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Frontend["Frontend PWA (HTML + Tailwind CDN + Vanilla JS)"]
-        T1["Tab 1: ASHA Sahayak & Niramaya Offline EHR"]
-        T2["Tab 2: Vani-Swasthya IVR & SMS Monitor"]
-        T3["Tab 3: Sehat-Setu PHC Doctor Dashboard & Timeline"]
-        FD["Persistent Failure Drill Bar (Net Drop / Low ASR / High Risk)"]
-        OQ["IndexedDB / localStorage Offline Queue"]
-        T1 -->|"Offline fallback"| OQ
-        FD --> T1
-        FD --> T2
-        FD --> T3
+flowchart TB
+
+    subgraph CLIENT["CLIENT AND FIELD INTERFACES"]
+        A["Gramin-Setu<br/>ASHA Field Application"]
+        B["Gramin-Setu<br/>Patient Web Interface"]
+        C["Vani-Swasthya<br/>IVR and SMS"]
+        D["Sahari-Setu / Sehat-Setu<br/>PHC Doctor Dashboard"]
     end
 
-    subgraph API["FastAPI Backend (backend/main.py)"]
-        EP_C["POST /api/consent & DELETE /api/consent/{token}"]
-        EP_O["POST /api/ocr & /api/extract"]
-        EP_T["POST /api/triage & /api/ivr/step"]
-        EP_S["POST /api/sync & GET /api/sms"]
-        EP_E["GET /api/escalations & POST /api/escalations/{id}/accept"]
+    subgraph EDGE["EDGE INTELLIGENCE AND OFFLINE LAYER"]
+        E["Consent and Privacy Gateway"]
+        F["Multilingual Speech Input"]
+        G["OCR and Structured Extraction"]
+        H["Visual Symptom Input"]
+        I["Deterministic Triage Engine"]
+        J["Offline Cache and Queue"]
+        K["SMS Packet Encoder"]
     end
 
-    subgraph Core["Deterministic Core & Separated Tools"]
-        TE["triage_engine.py (icmr_deterministic_triage_tool)"]
-        OCR["tools.py (ocr_mcp_card_tool + groq_structured_extract_tool)"]
-        SMS["tools.py (sms_fallback_encoder_tool <160 chars)"]
-        ESC["tools.py (human_doctor_escalation_tool)"]
+    subgraph API["BACKEND SERVICES - FASTAPI"]
+        L["Consent API"]
+        M["OCR and Extraction API"]
+        N["Triage and IVR API"]
+        O["Synchronization API"]
+        P["Escalation API"]
     end
 
-    subgraph DB["SQLite (backend/models.py)"]
-        TBL["patients (tokenized ID) | vitals | consent_log | escalations | sms_packets"]
+    subgraph CORE["CORE TOOLS"]
+        Q["triage_engine.py"]
+        R["OCR and Extraction Tools"]
+        S["SMS Fallback Encoder"]
+        T["Human Doctor Escalation Tool"]
     end
 
-    T1 --> EP_C
-    T1 --> EP_O
-    T1 --> EP_T
-    OQ -->|"Sync Queue"| EP_S
-    T2 --> EP_T
-    T2 --> EP_S
-    T3 --> EP_E
-    T3 --> EP_C
+    subgraph DB["DATABASE - SQLITE"]
+        U["Patients"]
+        V["Vitals"]
+        W["Consent Log"]
+        X["Escalations"]
+        Y["SMS Packets"]
+    end
 
-    EP_C --> TBL
-    EP_O --> OCR
-    EP_T --> TE
-    EP_S --> TE
-    EP_S --> SMS
+    A --> E
+    B --> E
+    C --> N
+    D --> P
 
-    TE -->|"LOW / MODERATE"| TBL
-    TE -->|"HIGH Risk -> Halt Automation"| ESC
-    TE -->|"Offline / Low-Bandwidth"| SMS
-    ESC --> TBL
-    SMS --> TBL
-    TBL --> EP_E
+    E --> F
+    E --> G
+    E --> H
+
+    F --> I
+    G --> I
+    H --> I
+
+    I --> Q
+    I --> J
+    J --> K
+    J --> O
+
+    A --> L
+    A --> M
+    A --> N
+    C --> O
+    D --> P
+
+    L --> U
+    M --> R
+    N --> Q
+    O --> S
+    P --> T
+
+    Q --> V
+    Q --> X
+    S --> Y
+    T --> X
+
+    P --> U
+```
+
+The architecture above represents the overall system design. The redesigned React patient interface is an additional frontend direction; its integration with the original backend must be completed and tested.
+
+## 5.2 Architecture Layers
+
+### Layer 1 — Client Applications
+
+- ASHA field application.
+- Patient web application.
+- Feature-phone IVR simulator.
+- PHC doctor dashboard.
+
+### Layer 2 — Edge Intelligence
+
+- Consent verification.
+- Speech recognition.
+- OCR.
+- Structured extraction.
+- Visual symptom selection.
+- Deterministic triage.
+- Offline queue management.
+- SMS encoding.
+
+### Layer 3 — Backend
+
+- FastAPI endpoints.
+- Consent management.
+- OCR processing.
+- Triage processing.
+- IVR workflow.
+- Synchronization.
+- Escalation management.
+
+### Layer 4 — Core Processing
+
+- Deterministic triage engine.
+- OCR tools.
+- Structured extraction tools.
+- SMS fallback encoder.
+- Human escalation tools.
+
+### Layer 5 — Database
+
+- Patient token records.
+- Vitals.
+- Consent logs.
+- Escalation records.
+- SMS packets.
+
+---
+
+# 6. Technology Stack
+
+## Original Implementation
+
+| Technology | Purpose |
+|---|---|
+| HTML5 | Frontend structure |
+| Tailwind CSS CDN | Styling |
+| Vanilla JavaScript | Frontend functionality |
+| Python 3.10+ | Backend |
+| FastAPI | REST API |
+| SQLite | Database |
+| IndexedDB | Offline storage |
+| localStorage | Prototype offline queue |
+| Tesseract.js | Browser OCR |
+| pytesseract | Server-side OCR |
+| Web Speech API | Speech recognition |
+| SpeechSynthesis API | Text-to-speech |
+| Groq API | Optional structured extraction and translation |
+| llama-3.1-8b-instant | Configured language model |
+| SHA-256 | Hashing and token-related processing |
+| pytest | Backend testing |
+
+## Redesigned Frontend Direction
+
+| Technology | Purpose |
+|---|---|
+| React | Component-based UI |
+| TypeScript | Type safety |
+| Tailwind CSS | Responsive design |
+| SVG | Professional line icons |
+| React state | In-memory prototype state |
+| Web Speech API | Voice input |
+| SpeechSynthesis API | Voice output |
+
+The React redesign and original Vanilla JavaScript frontend are separate implementation stages until integration is completed.
+
+## Proposed Future Technologies
+
+- PostgreSQL or managed database infrastructure.
+- Secure API authentication.
+- Service Workers.
+- Persistent IndexedDB synchronization.
+- Authorized SMS gateway.
+- IVR telecom integration.
+- ABDM/ABHA integration.
+
+---
+
+# 7. Backend API Architecture
+
+The original FastAPI backend exposes the following API workflows.
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/consent` | POST | Record patient consent |
+| `/api/consent/{token}` | DELETE | Revoke consent and purge associated data |
+| `/api/ocr` | POST | Process health-card OCR |
+| `/api/extract` | POST | Structured information extraction |
+| `/api/triage` | POST | Deterministic risk assessment |
+| `/api/ivr/step` | POST | Process IVR interaction |
+| `/api/sync` | POST | Synchronize queued information |
+| `/api/sms` | GET | Retrieve SMS packet information |
+| `/api/escalations` | GET | Retrieve escalation queue |
+| `/api/escalations/{id}/accept` | POST | Accept doctor handover |
+
+The exact request and response schemas should be maintained in the backend API documentation.
+
+---
+
+# 8. Deterministic Clinical Triage Engine
+
+Gramin-Setu does not use an LLM to calculate health-risk categories.
+
+Risk assessment is handled by:
+
+`backend/triage_engine.py`
+
+The original implementation identifies its deterministic processing function as:
+
+`icmr_deterministic_triage_tool`
+
+The system uses predefined clinical rules and thresholds rather than generative AI.
+
+## 8.1 Risk Categories
+
+The original implementation uses:
+
+- LOW
+- MODERATE
+- HIGH
+
+The redesigned patient interface presents these as:
+
+- LOW
+- MEDIUM
+- HIGH
+
+The terminology should be standardized across all interfaces during integration.
+
+## 8.2 Risk Assessment Workflow
+
+```mermaid
+flowchart TD
+    A["Patient symptoms and vitals"] --> B["Input validation"]
+    B --> C["Deterministic triage engine"]
+    C --> D{"Risk category"}
+    D -->|LOW| E["Routine guidance"]
+    D -->|MODERATE| F["Doctor advice and follow-up"]
+    D -->|HIGH| G["Halt automated handling"]
+    G --> H["Mandatory human escalation"]
+    H --> I["PHC doctor review"]
+```
+
+## 8.3 Demonstrated Rule Scenarios
+
+The original benchmark data includes:
+
+- Maternal health risk.
+- Pregnancy-related anemia.
+- Blood-pressure warning thresholds.
+- Respiratory symptoms.
+- Low oxygen saturation.
+- Low speech-recognition confidence.
+
+Example benchmark rules include:
+
+`ICMR_PREECLAMPSIA_ALERT`
+
+`ICMR_MATERNAL_HIGH_RISK_ANEMIA`
+
+`ICMR_RESPIRATORY_RISK`
+
+`ICMR_HYPOXIA_CRITICAL`
+
+These identifiers are part of the original prototype's rule implementation.
+
+**Clinical disclaimer:** The prototype's rules are not independently validated clinical guidelines. Clinical thresholds and escalation pathways must be reviewed and validated by qualified medical professionals before real-world deployment.
+
+A LOW result does not establish that a patient is healthy. Emergency symptoms must not be delayed while waiting for an application response or network synchronization.
+
+---
+
+# 9. Restricted LLM Usage
+
+Gramin-Setu uses a constrained language-model integration in the original backend.
+
+Configured provider:
+
+**Groq — `llama-3.1-8b-instant`**
+
+### Permitted prototype functions
+
+1. Structured JSON extraction from masked OCR or speech text.
+2. Translation of already-triaged output.
+
+### Prohibited functions
+
+- Medical diagnosis.
+- Independent risk classification.
+- Prescription generation.
+- Replacing doctor decisions.
+
+### Fallback mechanism
+
+When `GROQ_API_KEY` is unavailable, the system uses a deterministic regex-based extraction fallback.
+
+The fallback is designed to allow the prototype to operate without requiring a paid or external language-model dependency.
+
+---
+
+# 10. Offline-First Communication
+
+Reliable healthcare access should not depend on continuous internet connectivity.
+
+Gramin-Setu uses offline storage and message compression to support low-connectivity environments.
+
+## 10.1 Offline Workflow
+
+```mermaid
+flowchart TD
+    A["Patient or ASHA action"] --> B["Local input processing"]
+    B --> C["Deterministic rule evaluation"]
+    C --> D["Generate health summary"]
+    D --> E{"Connectivity available?"}
+    E -->|Yes| F["Send to backend"]
+    E -->|No| G["Store in offline queue"]
+    G --> H["Generate compact SMS packet"]
+    H --> I["Wait for connectivity"]
+    I --> J["Synchronize pending records"]
+    J --> K["Receive acknowledgement"]
+```
+
+## 10.2 Offline Capabilities
+
+- Local data capture.
+- Offline health information queue.
+- SMS packet generation.
+- Pending synchronization status.
+- Automatic synchronization workflow.
+- Low-bandwidth communication.
+
+The original implementation uses IndexedDB and localStorage for offline handling.
+
+The redesigned React prototype uses in-memory state unless persistent storage is separately implemented.
+
+## 10.3 SMS Payload
+
+Example:
+
+```text
+GS|ID:402|HB:7.1|BP:155/95|RISK:HIGH
+```
+
+The original implementation generates compressed payloads under 160 characters.
+
+A production implementation still requires:
+- Secure message authentication.
+- Recipient verification.
+- Delivery acknowledgements.
+- Retry management.
+- Appropriate encryption or integrity protection.
+
+---
+
+# 11. Privacy and Security Architecture
+
+Privacy is a core design requirement.
+
+## 11.1 Consent Before Capture
+
+The original backend implements a consent gate.
+
+Clinical information persistence requires consent.
+
+The consent record includes:
+- Timestamp.
+- Consent token.
+- Tokenized patient identity.
+
+The backend enforces the consent requirement before clinical information is persisted.
+
+## 11.2 PII Masking
+
+The original implementation includes:
+
+`mask_pii_text`
+
+It is designed to mask:
+- Raw names.
+- ABDM identifiers.
+- Aadhaar patterns.
+- Phone numbers.
+
+Masked text is used before external language-model processing.
+
+## 11.3 Patient Identification
+
+The original implementation stores tokenized patient IDs in the form:
+
+`GS-XXX`
+
+It also uses a SHA-256 hash prefix for token-related processing.
+
+A hash prefix alone is not sufficient to guarantee anonymization. Production identity management should use secure random identifiers and appropriately protected identity mappings.
+
+## 11.4 Consent Revocation and Data Purge
+
+The original prototype implements a consent revocation and deletion workflow.
+
+The operation deletes associated records from:
+
+- `escalations`
+- `sms_packets`
+- `vitals`
+- `patients`
+- `consent_log`
+
+Production systems must also consider backups, external message providers, audit-retention requirements and applicable healthcare data regulations.
+
+## 11.5 ABHA / ABDM
+
+Real Aadhaar e-KYC requires UIDAI-authorized access.
+
+ABHA/ABDM integration is the recommended route for healthcare identity and interoperability, subject to applicable authorization, consent and integration requirements.
+
+---
+
+# 12. Database Design
+
+The original implementation uses SQLite.
+
+Database module:
+
+`backend/models.py`
+
+### Main data entities
+
+| Table | Purpose |
+|---|---|
+| `patients` | Tokenized patient information |
+| `vitals` | Measurements and health information |
+| `consent_log` | Consent records |
+| `escalations` | Doctor escalation information |
+| `sms_packets` | Compressed SMS payloads |
+
+### Conceptual relationships
+
+```mermaid
+erDiagram
+    PATIENTS ||--o{ VITALS : has
+    PATIENTS ||--o{ CONSENT_LOG : authorizes
+    PATIENTS ||--o{ ESCALATIONS : generates
+    PATIENTS ||--o{ SMS_PACKETS : produces
+
+    PATIENTS {
+        string token_id
+        string identity_hash
+    }
+
+    VITALS {
+        int id
+        string patient_token
+        float blood_pressure
+        float hemoglobin
+    }
+
+    CONSENT_LOG {
+        int id
+        string patient_token
+        string consent_token
+        datetime timestamp
+    }
+
+    ESCALATIONS {
+        int id
+        string patient_token
+        string risk_level
+        string status
+    }
+
+    SMS_PACKETS {
+        int id
+        string patient_token
+        string payload
+    }
+```
+
+This diagram represents the conceptual data model. Actual field names and constraints should follow the implemented SQLAlchemy models.
+
+---
+
+# 13. Synthetic Benchmark Data
+
+The original project includes synthetic benchmark scenarios for demonstrating different healthcare workflows.
+
+| Patient ID | Scenario | Demonstrated behaviour |
+|---|---|---|
+| GS-401 | Normal antenatal | LOW risk |
+| GS-402 | High-risk pregnancy | HIGH risk, anemia and blood-pressure escalation |
+| GS-403 | Low ASR confidence | MODERATE risk and visual fallback |
+| GS-404 | Elderly respiratory case | HIGH risk, respiratory and hypoxia rules |
+
+### GS-401 — Normal Antenatal
+
+Demonstrates:
+- Routine maternal healthcare workflow.
+- Normal antenatal measurements.
+- LOW-risk handling.
+
+### GS-402 — High-Risk Pregnancy
+
+Demonstrates:
+- Hemoglobin: 7.1.
+- Blood pressure: 155/95.
+- Maternal risk rules.
+- Longitudinal patient visits.
+- Mandatory doctor escalation.
+- SMS compression.
+
+### GS-403 — Low Speech Confidence
+
+Demonstrates:
+- ASR confidence of 0.58.
+- Confidence threshold of 0.75.
+- Visual symptom fallback.
+- MODERATE-risk scenario.
+
+### GS-404 — Elderly Respiratory Case
+
+Demonstrates:
+- Fever.
+- Persistent cough.
+- SpO2: 90%.
+- Respiratory-risk rule.
+- Hypoxia-critical rule.
+- HIGH-risk escalation.
+
+All benchmark patient information is synthetic.
+
+---
+
+# 14. Project Directory Structure
+
+The following represents a recommended consolidated structure for the original implementation and redesigned frontend. It is a target organization, not a claim that every listed file already exists.
+
+```text
+gramin-setu/
+│
+├── frontend/
+│   ├── legacy/
+│   │   ├── index.html
+│   │   ├── css/
+│   │   └── js/
+│   │
+│   └── patient-app/
+│       ├── public/
+│       ├── src/
+│       │   ├── app/
+│       │   ├── components/
+│       │   ├── pages/
+│       │   ├── modules/
+│       │   ├── services/
+│       │   ├── types/
+│       │   ├── styles/
+│       │   └── main.tsx
+│       └── package.json
+│
+├── backend/
+│   ├── main.py
+│   ├── models.py
+│   ├── triage_engine.py
+│   ├── tools.py
+│   ├── seed_data.py
+│   ├── requirements.txt
+│   └── gramin_setu.db
+│
+├── tests/
+│   ├── test_triage.py
+│   ├── test_consent.py
+│   ├── test_sms.py
+│   ├── test_ocr.py
+│   └── test_escalation.py
+│
+├── docs/
+│   ├── architecture.md
+│   ├── api-documentation.md
+│   ├── system-workflow.md
+│   ├── triage-rules.md
+│   ├── privacy-security.md
+│   └── demo-walkthrough.md
+│
+├── .env.example
+├── .gitignore
+├── requirements.txt
+└── README.md
 ```
 
 ---
 
-## Setup & Run Instructions
+# 15. Installation and Setup
 
-### 1. Prerequisites
-- **Python 3.10+** (verified on Python 3.15)
-- Modern browser (Chrome / Edge recommended for Web Speech API & SpeechSynthesis TTS)
-- Optional: Free Groq API key (`https://console.groq.com`) for `llama-3.1-8b-instant` JSON extraction
-- Optional: Local Tesseract binary (`tesseract --version`) if using server-side `pytesseract` (browser-side `Tesseract.js` works with zero local binary)
+## 15.1 Prerequisites
 
-### 2. Install Dependencies
+- Python 3.10+.
+- Modern browser.
+- Git.
+- Visual Studio Code.
+- Optional Groq API key.
+- Optional local Tesseract installation for server-side OCR.
+
+## 15.2 Clone Repository
+
 ```powershell
-cd C:\Users\sudhanshu\.gemini\antigravity\scratch\gramin-setu
+git clone https://github.com/YOUR_USERNAME/gramin-setu.git
 
+cd gramin-setu
+```
+
+## 15.3 Create Virtual Environment
+
+```powershell
 python -m venv .venv
+
 .\.venv\Scripts\Activate.ps1
+```
+
+Linux/macOS:
+
+```bash
+python -m venv .venv
+
+source .venv/bin/activate
+```
+
+## 15.4 Install Dependencies
+
+```powershell
 pip install --prefer-binary -r requirements.txt
 ```
-*(Linux/macOS: `source .venv/bin/activate && pip install -r requirements.txt`)*
 
-### 3. Configure Environment Variables (Optional)
+## 15.5 Configure Environment Variables
+
 ```powershell
 copy .env.example .env
-# Edit .env to add GROQ_API_KEY=... if desired (works out-of-the-box without it)
 ```
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `GROQ_API_KEY` | Optional | *(empty)* | Free Groq API key for structured JSON extraction/translation (`llama-3.1-8b-instant`); falls back to local deterministic regex parser if unset. |
-| `GROQ_MODEL` | Optional | `llama-3.1-8b-instant` | Groq model ID for masked JSON extraction. |
-| `GRAMIN_SETU_DB_PATH` | Optional | `backend/gramin_setu.db` (or `/tmp/gramin_setu.db` when `VERCEL` is set) | Override SQLite database path. |
+Example configuration:
 
-> On Vercel, set these in Project Settings → Environment Variables instead of a `.env` file.
+```env
+GROQ_API_KEY=
+GROQ_MODEL=llama-3.1-8b-instant
+GRAMIN_SETU_DB_PATH=backend/gramin_setu.db
+```
 
-### 4. Seed Synthetic Benchmark Data & Run Tests
+### Environment variables
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `GROQ_API_KEY` | Optional | Structured extraction and translation |
+| `GROQ_MODEL` | Optional | Language-model selection |
+| `GRAMIN_SETU_DB_PATH` | Optional | SQLite database location |
+
+The original extraction workflow includes a local deterministic fallback when no Groq API key is configured.
+
+## 15.6 Seed Synthetic Data
+
 ```powershell
 cd backend
+
 ..\.venv\Scripts\python.exe seed_data.py
+```
+
+## 15.7 Run Tests
+
+```powershell
 ..\.venv\Scripts\pytest.exe -v
 ```
-Seeded benchmark cases:
-- `GS-401`: Normal antenatal (`LOW` risk, maternal)
-- `GS-402`: High-risk pregnancy anemia + preeclampsia (`HIGH` risk, `HB: 7.1`, `BP: 155/95`, 2 longitudinal visits, mandatory escalation, `<160`-char SMS)
-- `GS-403`: Low-ASR-confidence uncertain case (`asr_confidence = 0.58 < 0.75`, `MODERATE` risk + icon fallback flag)
-- `GS-404`: Elderly respiratory emergency (`HIGH` risk, non-pregnancy `patient_type="elderly"`, `Fever` + `Persistent Cough` + `SpO2: 90%`, fires `ICMR_RESPIRATORY_RISK` & `ICMR_HYPOXIA_CRITICAL`)
 
-### 5. Launch the App
+## 15.8 Launch Backend
+
+From the `backend/` directory:
+
 ```powershell
-# From backend/
 ..\.venv\Scripts\uvicorn.exe main:app --reload
 ```
-Open **`http://127.0.0.1:8000`** in your browser.
+
+Open:
+
+```text
+http://127.0.0.1:8000
+```
+
+### Redesigned React Frontend
+
+The React patient interface is a separate development target.
+
+Once its frontend dependencies and scripts are configured:
+
+```bash
+cd frontend/patient-app
+
+npm install
+
+npm run dev
+```
+
+The React interface must be connected to the original FastAPI endpoints before it can be considered an integrated application.
 
 ---
 
-## Scripted 3-Minute Demo Walkthrough (Read Aloud)
+# 16. Scripted Three-Minute Demo Walkthrough
 
-> **Setup before starting**: Have `http://127.0.0.1:8000` open on Tab 1 (`EN` or `HI` selected).
+The original Code Relay 5.0 demonstration is retained.
 
-### Part A — Happy Path: Consent, OCR & Deterministic Triage (0:00 – 1:25)
-1. **Intro (0:00–0:15)**: *"Gramin-Setu unifies ASHA voice/OCR intake, feature-phone IVR, offline `<160`-char SMS EHR, longitudinal timelines, and PHC doctor handover. Crucially, no LLM ever diagnoses—all risk scoring comes from deterministic ICMR rules in Python."*
-2. **Consent Gate (0:15–0:35)**: Point out the locked clinical panel. Enter Name `Kavita Devi` and ABDM `14-2233-4455-6677`, check **Patient gave informed verbal consent**, and click **Log Verbal Consent & Unlock Visit**. *"Notice our backend returns a timestamped consent token and tokenized ID `GS-405`—raw PII is masked and never written to SQLite."*
-3. **OCR + Masking (0:35–1:00)**: Click **Load Sample MCP Card**. Watch `Tesseract.js` extract the text, watch the **Masked OCR Text** box replace the name/ABDM ID with `[MASKED_PII]`/`[MASKED_ABDM]`, and watch `HB: 7.1`, `BP: 155/95`, and symptoms auto-fill.
-4. **Deterministic Triage & View 2 IVR (1:00–1:25)**: Click **Run Deterministic ICMR Triage & Save** to show `HIGH RISK`, exact fired ICMR rule IDs (`ICMR_PREECLAMPSIA_ALERT`, `ICMR_MATERNAL_HIGH_RISK_ANEMIA`), and the `<160`-char SMS payload. Briefly switch to **Tab 2 (Vani-Swasthya)**, click **Start Missed-Call IVR**, and press `1` / `2` to show feature-phone triage + the live SMS Gateway log.
+## Part A — Consent, OCR and Deterministic Triage
 
-### Part B — Live Failure Drills & Privacy Purge (1:25 – 3:00)
-1. **Failure Drill 1 — Network Drop (1:25–1:55)**: Click **1. Force Network-Drop (Offline + SMS)** in the top dark bar. *"When rural connectivity drops, Gramin-Setu switches to IndexedDB/localStorage offline queueing and compresses vitals into a sub-160-character SMS packet."* Point to the incremented queue badge and SMS packet. Toggle **Offline Mode** off and click **Sync Queue** to flush to SQLite.
-2. **Failure Drill 2 — Low ASR Confidence (1:55–2:20)**: Click **2. Force ASR < 0.75 (Icon + TTS)**. *"When dialect noise drops speech confidence below 0.75, Gramin-Setu automatically replaces voice input with 3 large icon symptom buttons and speaks TTS confirmation."*
-3. **Failure Drill 3 — HIGH-Risk Escalation & Handover (2:20–2:45)**: Click **3. Force HIGH-Risk (Halt + Escalate)**. *"Any HIGH-risk flag halts automation and routes a mandatory 1-page clinical handover to Tab 3, the Sehat-Setu PHC Doctor Dashboard, showing the Copi-style longitudinal timeline, 24h follow-up schedule, and audio handover preview."* Click **Accept Handover & Call Patient** to transition status to `ACCEPTED`.
-4. **Privacy Verification (2:45–3:00)**: Click **Revoke Consent & Purge PII** on the patient timeline. *"Clicking Revoke Consent hard-deletes the patient, vitals, SMS, and escalation rows directly from SQLite. Thank you."*
+**Duration: 0:00–1:25**
+
+### Step 1 — Introduction
+
+Explain the five mechanisms and the three product surfaces.
+
+Highlight that no LLM performs medical diagnosis or risk scoring.
+
+### Step 2 — Consent Gate
+
+- Enter synthetic patient information.
+- Record verbal consent.
+- Unlock the clinical panel.
+- Show the timestamped consent token.
+- Show the tokenized patient identifier.
+
+### Step 3 — OCR and PII Masking
+
+- Click Load Sample MCP Card.
+- Demonstrate Tesseract.js extraction.
+- Show masked OCR text.
+- Display extracted measurements.
+- Verify that the patient information is not passed unmasked to the language-model workflow.
+
+### Step 4 — Deterministic Triage
+
+- Click Run Deterministic ICMR Triage & Save.
+- Show HIGH risk.
+- Show the exact fired rule identifiers.
+- Display the compressed SMS packet.
+
+### Step 5 — Feature-Phone IVR
+
+Switch to Vani-Swasthya.
+
+- Start Missed-Call IVR.
+- Press 1 or 2.
+- Show keypad interaction.
+- Display the SMS Gateway log.
+
+## Part B — Failure Drills and Privacy
+
+**Duration: 1:25–3:00**
+
+### Failure Drill 1 — Network Drop
+
+- Click Force Network-Drop.
+- Demonstrate offline queueing.
+- Show the SMS packet.
+- Restore connectivity.
+- Synchronize pending information.
+
+### Failure Drill 2 — Low ASR Confidence
+
+- Click Force ASR below 0.75.
+- Demonstrate the visual symptom fallback.
+- Show text-to-speech confirmation.
+
+### Failure Drill 3 — HIGH-Risk Escalation
+
+- Click Force HIGH-Risk.
+- Show automated handling stopping.
+- Open the PHC doctor dashboard.
+- Show the clinical handover.
+- Demonstrate Accept Handover & Call Patient.
+
+### Privacy Verification
+
+- Open the patient timeline.
+- Click Revoke Consent & Purge PII.
+- Demonstrate deletion of associated patient records.
 
 ---
 
-## Screenshots
+# 17. Testing Strategy
 
-- **[Placeholder]** View 1 — ASHA Sahayak Consent Gate, Masked OCR & Deterministic Triage Output
-- **[Placeholder]** View 2 — Vani-Swasthya Feature-Phone IVR Simulator & `<160`-char SMS Gateway
-- **[Placeholder]** View 3 — Sehat-Setu PHC Doctor Dashboard, Copi Timeline & Escalation Queue
-- **[Placeholder]** Persistent Failure Drill Bar — Live Network-Drop, Low-ASR Icon Fallback & High-Risk Halt
+## Functional Testing
+
+- Patient consent validation.
+- Patient token generation.
+- OCR extraction.
+- PII masking.
+- Structured data extraction.
+- Deterministic triage.
+- IVR keypad navigation.
+- SMS payload generation.
+- Offline queueing.
+- Synchronization.
+- Doctor escalation.
+- Consent revocation.
+
+## Voice Testing
+
+- English speech input.
+- Hindi speech input.
+- Telugu and Odia support in the original interface.
+- Confidence threshold validation.
+- Visual fallback.
+- Text-to-speech output.
+
+## Offline Testing
+
+- Network disconnection.
+- Local queue creation.
+- Queue counter updates.
+- Reconnection.
+- Synchronization.
+- Duplicate message handling.
+
+## Privacy Testing
+
+- Consent enforcement.
+- Masking verification.
+- Tokenized identity.
+- Unauthorized access checks.
+- Consent revocation.
+- Associated data deletion.
+
+## Accessibility Testing
+
+- Keyboard navigation.
+- Screen-reader compatibility.
+- Large touch targets.
+- Text scaling.
+- Colour contrast.
+- Multilingual display.
+- Low-literacy usability.
 
 ---
 
-## Known Limitations
+# 18. Known Limitations
 
-- On Vercel, SQLite data in /tmp is not persistent across cold starts — this is acceptable for demo purposes since data is auto-reseeded on startup, but any judge-added data during live testing will not survive a cold start. For a persistent demo, consider running locally or using a hosted DB (e.g. Supabase free tier) instead.
-- TTS voice availability for Telugu/Odia depends on the user's device/browser having those voice packs installed; text-based UI and prompts work in all 4 languages regardless. A production version would use a cloud TTS service (e.g. Google Cloud TTS) to guarantee voice support across all languages.
+The following limitations are documented in the original project.
 
-## Honest Limitations & Remaining TODOs
+### 18.1 SMS Telecom Transport
 
-1. **SMS Telecom Transport**: `sms_fallback_encoder_tool` generates authentic `<160`-char payloads (`GS|ID:...|HB:...|BP:...|RISK:...`) and stores them in SQLite / `localStorage`, but does not transmit over a live GSM modem or paid SMS gateway (Twilio/MSG91).
-2. **Whisper ASR Fallback**: `whisper_asr_fallback_stub` (`POST /api/asr/whisper-stub`) is intentionally stubbed for zero-cost deployment; live voice capture relies on the browser-native Web Speech API (requires Chrome/Edge and online browser speech service).
-3. **Doctor Audio Handover**: View 3 references an `audio_note_stub` URI (`audio://stub/...wav`) and plays the structured handover summary via browser `SpeechSynthesis` TTS rather than streaming recorded `.wav`/`.webm` audio blobs.
-4. **Server-Side OCR Binary**: `pytesseract` requires the `tesseract` OS binary on `PATH`; when absent, OCR runs locally in the browser via `Tesseract.js` CDN (note: first-time `Tesseract.js` load requires internet unless cached by the Service Worker).
-5. **Groq API Key**: When `GROQ_API_KEY` is not set in `.env`, `groq_structured_extract_tool` automatically uses a local deterministic regex extractor (`provider: deterministic_regex_fallback`).
-6. **SMS Payload Encryption**: The prototype produces compact pipe-delimited ASCII SMS payloads (`<160` chars); adding lightweight symmetric payload encryption/MAC (e.g., ChaCha20/AES-CCM + Base64 within 160 chars) before SMS transmission is a production TODO.
+The SMS fallback encoder generates compressed payloads and stores them locally or in SQLite.
+
+It does not transmit messages through a live GSM modem or paid SMS gateway.
+
+### 18.2 Whisper ASR
+
+The Whisper fallback endpoint is stubbed.
+
+Live speech capture relies on browser-native Web Speech API functionality.
+
+Browser speech recognition may depend on browser support and external speech services.
+
+### 18.3 Doctor Audio Handover
+
+The original audio handover uses a stub URI and browser SpeechSynthesis rather than actual recorded audio files.
+
+### 18.4 Server-Side OCR
+
+pytesseract requires the local Tesseract binary.
+
+Browser-side Tesseract.js is available as an alternative, but initial library loading may require network access.
+
+### 18.5 Groq Integration
+
+Without `GROQ_API_KEY`, structured extraction uses the local deterministic regex fallback.
+
+### 18.6 SMS Encryption
+
+The original prototype generates compact pipe-delimited SMS payloads.
+
+Production encryption and message-integrity protection remain necessary.
+
+### 18.7 Database Persistence
+
+SQLite deployed in ephemeral environments such as Vercel `/tmp` is not guaranteed to survive cold starts.
+
+A persistent database is required for production.
+
+### 18.8 Redesigned React Interface
+
+The redesigned patient-facing React interface is a separate frontend development direction. Its integration with the original FastAPI backend, persistent offline queue and original three-surface workflows remains to be completed and verified.
+
+---
+
+# 19. Development Roadmap
+
+## Phase 1 — Original Working Prototype
+
+- ASHA Sahayak.
+- Vani-Swasthya.
+- Niramaya Offline EHR.
+- Copi-style timeline.
+- Sehat-Setu doctor dashboard.
+- Deterministic triage engine.
+- OCR and structured extraction.
+- SMS fallback.
+- Failure drills.
+
+## Phase 2 — Redesigned Patient Interface
+
+- Formal Gramin-Setu branding.
+- Responsive React + TypeScript frontend.
+- Accessible patient dashboard.
+- Health scan interface.
+- Voice and picture-based input.
+- Appointment booking.
+- Mother and child module.
+- Medicines.
+- Health records.
+- Emergency page.
+- Privacy and consent.
+
+## Phase 3 — Frontend and Backend Integration
+
+- React to FastAPI communication.
+- Patient token integration.
+- Consent API integration.
+- Triage API integration.
+- Health record synchronization.
+- Appointment persistence.
+- Doctor escalation integration.
+
+## Phase 4 — Offline-First Improvements
+
+- Service Worker.
+- IndexedDB persistence.
+- Reliable synchronization.
+- Message acknowledgements.
+- Duplicate prevention.
+- SMS delivery integration.
+
+## Phase 5 — Vani-Swasthya Expansion
+
+- Real IVR integration.
+- Regional-language voice prompts.
+- Telecom gateway integration.
+- Feature-phone workflow testing.
+
+## Phase 6 — Healthcare Integration
+
+- Authorized ABHA/ABDM integration.
+- Secure healthcare data exchange.
+- Clinical validation.
+- PHC pilot testing.
+- Healthcare professional feedback.
+
+---
+
+# 20. Future Scope
+
+Potential future developments include:
+
+- More Indian regional languages.
+- Improved multilingual voice recognition.
+- On-device OCR.
+- More comprehensive maternal and child healthcare workflows.
+- Secure health-record interoperability.
+- Telemedicine integration.
+- Community healthcare analytics.
+- Referral coordination.
+- Healthcare-centre integration.
+- Improved low-bandwidth communication.
+- Better offline synchronization.
+
+All additional clinical decision-support capabilities must be clinically validated and reviewed before deployment.
+
+---
+
+# 21. Ethical Principles and Healthcare Safety
+
+Gramin-Setu is built around the following principles:
+
+1. No AI-generated diagnosis.
+2. No automated prescription generation.
+3. Human doctor review for high-risk cases.
+4. Consent before healthcare information is shared.
+5. Minimal collection of personal information.
+6. Clear explanations of risk flags.
+7. Accessible communication regardless of literacy.
+8. Emergency access without dependence on internet connectivity.
+9. No assumption that LOW risk means absence of disease.
+10. Transparent and auditable system behaviour.
+
+---
+
+# 22. Project Information
+
+| Attribute | Details |
+|---|---|
+| Project | Gramin-Setu (ग्रामीण-सेतु) |
+| Competition | Code Relay 5.0 |
+| Institution | IIT Bhubaneswar |
+| Track | Web2 — AI for Bharat |
+| Domain | Rural Healthcare / HealthTech |
+| Target Region | Rural India |
+| Primary Users | Patients, ASHA workers and PHC doctors |
+| Architecture | Offline-first, multilingual healthcare platform |
+| Original Frontend | HTML, Tailwind CDN, Vanilla JavaScript |
+| Redesigned Frontend | React, TypeScript, Tailwind CSS |
+| Backend | Python, FastAPI |
+| Database | SQLite |
+| OCR | Tesseract.js, pytesseract |
+| Language Processing | Optional Groq integration |
+| Triage | Deterministic rule engine |
+| Data | Synthetic demonstration data |
+
+---
+
+# 23. Final Note
+
+Gramin-Setu is built around a simple belief:
+
+**Healthcare should not become inaccessible because someone cannot read a form, afford a smartphone or maintain an internet connection.**
+
+Every patient deserves to be heard.
+
+Every concerning case deserves human attention.
+
+Every rural household deserves a bridge to healthcare.
+
+---
+
+<p align="center">
+
+<strong>GRAMIN-SETU (ग्रामीण-सेतु)</strong>
+
+*Bridging Rural Communities to Better Healthcare.*
+
+**One Mission. Five Mechanisms. Three Product Surfaces.**
+
+</p>
